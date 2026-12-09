@@ -52,11 +52,7 @@ impl FileSystemContractSuite<'_> {
         match self.execute_temp_file_inner(id) {
             Ok(()) => Ok(std::mem::take(&mut self.temp_unverified)),
             Err(error) if self.temp_unverified.is_empty() => Err(error),
-            Err(error) => Err(ContractFailure::with_source(
-                format!("{}; {}", self.temp_unverified.join("; "), error.message()),
-                error,
-            )
-            .at(id)),
+            Err(error) => Err(error.with_context(self.temp_unverified.join("; ")).at(id)),
         }
     }
 

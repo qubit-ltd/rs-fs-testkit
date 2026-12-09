@@ -18,11 +18,14 @@ use qubit_fs::path::Path;
 use qubit_fs::path::RelativePath;
 use qubit_fs::temp::PersistFailureState;
 use qubit_fs::temp::PersistOptions;
+use qubit_fs::temp::TempDirectory;
 use qubit_fs::temp::TempOptions;
 use qubit_fs::temp::TempResourceState;
 use qubit_fs::write::WriteOptions;
 use qubit_fs_testkit::ContractCheckId;
 use qubit_fs_testkit::ContractCheckOutcome;
+use qubit_fs_testkit::ContractSource;
+use qubit_fs_testkit::ContractTempFailure;
 use qubit_fs_testkit::FileSystemContractSuite;
 use qubit_fs_testkit::FileSystemFixture;
 use qubit_fs_testkit::FixtureSupport;
@@ -568,12 +571,11 @@ fn test_sync_temp_atomic_merges_file_and_directory_evidence_gaps() {
     assert!(fixture.is_empty());
 }
 
-struct FileEvidenceMissingThenDirectoryFailureFixture {
+struct TempEvidenceMissingThenDirectoryCleanupFailureFixture {
     inner: MemoryFixture,
-    write_calls: Cell<usize>,
 }
 
-impl FileSystemFixture for FileEvidenceMissingThenDirectoryFailureFixture {
+impl FileSystemFixture for TempEvidenceMissingThenDirectoryCleanupFailureFixture {
     fn file_system(&self) -> &qubit_fs::FileSystem {
         self.inner.file_system()
     }
@@ -592,18 +594,10 @@ impl FileSystemFixture for FileEvidenceMissingThenDirectoryFailureFixture {
 
     fn write_file_out_of_band(
         &self,
-        _path: &Path,
-        _bytes: &[u8],
+        path: &Path,
+        bytes: &[u8],
     ) -> qubit_fs_testkit::FixtureResult<FixtureSupport<()>> {
-        let call = self.write_calls.get() + 1;
-        self.write_calls.set(call);
-        if call == 1 {
-            Ok(FixtureSupport::Unsupported)
-        } else {
-            Err(qubit_fs_testkit::FixtureError::new(
-                "injected directory content preparation failure",
-            ))
-        }
+        self.inner.write_file_out_of_band(path, bytes)
     }
 
     fn seed_empty_directory(&self, relative: &str) -> qubit_fs_testkit::FixtureResult<FixtureSupport<Path>> {
@@ -616,20 +610,19 @@ impl FileSystemFixture for FileEvidenceMissingThenDirectoryFailureFixture {
 }
 
 #[test]
-fn test_sync_temp_atomic_keeps_one_failed_terminal_after_file_evidence_gap() {
-    let fixture = FileEvidenceMissingThenDirectoryFailureFixture {
-        inner: MemoryFixture::new(),
-        write_calls: Cell::new(0),
+fn test_sync_temp_combined_failure_preserves_direct_temp_source_after_evidence_gap() {
+    let fixture = TempEvidenceMissingThenDirectoryCleanupFailureFixture {
+        inner: MemoryFixture::with_temp_cleanup_error_call(6),
     };
     let mut suite = FileSystemContractSuite::new(&fixture);
-    let run = suite.run_check(ContractCheckId::TempAtomic);
+    let run = suite.run_check(ContractCheckId::TempRepeatedLifecycle);
 
     assert_eq!(run.report().checks().len(), 1, "a check must have one terminal outcome");
     assert!(
         matches!(
             run.report().checks()[0].outcome(),
             ContractCheckOutcome::Failed { reason }
-                if reason.contains("hook") && reason.contains("directory content preparation failed")
+                if reason.contains("hook") && reason.contains("interleaved temporary cleanup failed")
         ),
         "unexpected terminal outcome: {:?}",
         run.report().checks()[0].outcome()
@@ -639,19 +632,39 @@ fn test_sync_temp_atomic_keeps_one_failed_terminal_after_file_evidence_gap() {
         1,
         "the later directory failure must be retained once"
     );
-    assert_eq!(run.failures()[0].check(), Some(ContractCheckId::TempAtomic));
-    let mut source = std::error::Error::source(&run.failures()[0]);
-    let mut retained_directory_cause = false;
-    while let Some(error) = source {
-        retained_directory_cause |= error
-            .to_string()
-            .contains("injected directory content preparation failure");
-        source = error.source();
-    }
-    assert!(
-        retained_directory_cause,
-        "the original directory failure must remain in the error chain"
+    assert_eq!(
+        run.failures()[0].check(),
+        Some(ContractCheckId::TempRepeatedLifecycle)
     );
+    assert!(
+        run.failures()[0]
+            .message()
+            .contains("fixture read_file hook is unsupported"),
+        "the missing file evidence must remain in the combined diagnostic"
+    );
+    let source = std::error::Error::source(&run.failures()[0])
+        .expect("the original temporary failure must remain a direct error source");
+    let retained = source
+        .downcast_ref::<ContractSource>()
+        .expect("the direct source must retain the public source wrapper");
+    let original = retained.take().expect("the original temp failure must transfer once");
+    let original = original
+        .downcast::<ContractTempFailure<TempDirectory>>()
+        .expect("the original source must be a directory recovery failure");
+    assert!(
+        original
+            .error()
+            .to_string()
+            .contains("injected indexed temp cleanup failure"),
+        "the original cleanup failure must remain recoverable"
+    );
+    let cleanup_error = original
+        .error()
+        .downcast_ref::<qubit_fs::error::FsError>()
+        .expect("the original cleanup failure must retain its filesystem error type");
+    assert_eq!(Some(original.resource().path()), cleanup_error.path());
+    assert_eq!(TempResourceState::CleanupRequired, original.resource().state());
+    assert!(retained.take().is_none(), "the direct recovery source must transfer only once");
     assert!(run.cleanup().completed(), "failure cleanup evidence must be retained");
     assert!(
         fixture.inner.is_empty(),

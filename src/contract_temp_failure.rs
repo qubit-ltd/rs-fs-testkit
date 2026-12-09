@@ -25,7 +25,9 @@ use std::fmt::Result as FmtResult;
 /// provider operation fails while the resource is still available. Downcast
 /// the failure's source to this type to recover the resource. Taking it
 /// transfers recovery responsibility to the caller. Formatting does not
-/// inspect the resource or invoke the provider's error formatter.
+/// inspect the resource or invoke the provider's error formatter. When
+/// diagnostic context is combined with a temporary failure, its direct
+/// `Error::source` remains available through the public recovery pattern below.
 ///
 /// # Examples
 ///

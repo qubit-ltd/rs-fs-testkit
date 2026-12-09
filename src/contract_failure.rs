@@ -159,6 +159,17 @@ impl ContractFailure {
         self.check = Some(check);
         self
     }
+
+    /// Adds safe diagnostic context without changing the retained cause or panic.
+    ///
+    /// # Parameters
+    ///
+    /// - `context`: Additional safe context to prepend to this failure's
+    ///   message.
+    pub(crate) fn with_context(mut self, context: impl AsRef<str>) -> Self {
+        self.message = format!("{}; {}", context.as_ref(), self.message);
+        self
+    }
 }
 
 impl Debug for ContractFailure {
@@ -201,6 +212,8 @@ impl Error for ContractFailure {
 mod tests {
     use std::panic::AssertUnwindSafe;
 
+    use crate::ContractCheckId;
+
     use super::ContractFailure;
 
     #[test]
@@ -220,5 +233,28 @@ mod tests {
             "retained panic"
         );
         assert!(failure.take_panic_payload().is_none());
+    }
+
+    #[test]
+    fn test_context_update_preserves_check_and_panic_payload() {
+        let failure =
+            ContractFailure::panicked("contract", Box::new(String::from("retained panic")))
+                .at(ContractCheckId::TempAtomic)
+                .with_context("fixture evidence unavailable");
+
+        assert_eq!(Some(ContractCheckId::TempAtomic), failure.check());
+        assert!(
+            failure
+                .message()
+                .starts_with("fixture evidence unavailable; contract")
+        );
+        assert_eq!(
+            "retained panic",
+            *failure
+                .take_panic_payload()
+                .unwrap()
+                .downcast::<String>()
+                .unwrap()
+        );
     }
 }
