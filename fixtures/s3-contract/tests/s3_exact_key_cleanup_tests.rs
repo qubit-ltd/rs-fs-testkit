@@ -21,7 +21,10 @@ use object_store::memory::InMemory;
 use object_store::path::Path;
 
 async fn put(store: &dyn ObjectStore, key: &Path) {
-    store.put(key, Bytes::from_static(b"owned").into()).await.unwrap();
+    store
+        .put(key, Bytes::from_static(b"owned").into())
+        .await
+        .unwrap();
 }
 
 async fn exists(store: &dyn ObjectStore, key: &Path) -> bool {
@@ -38,7 +41,8 @@ async fn test_successful_verification_cleans_owned_keys_and_keeps_sentinel() {
     }
 
     let (outcome, errors) =
-        common::exact_key_cleanup::run_with_exact_key_cleanup(&store, &owned, async { Ok(()) }).await;
+        common::exact_key_cleanup::run_with_exact_key_cleanup(&store, &owned, async { Ok(()) })
+            .await;
     assert!(outcome.is_ok_and(|result| result.is_ok()));
     assert!(errors.is_empty());
     for key in &owned {
@@ -184,7 +188,12 @@ async fn test_successful_verification_with_cleanup_failure_fails() {
     .catch_unwind()
     .await
     .expect_err("cleanup failure must fail successful verification");
-    assert!(panic.downcast_ref::<String>().unwrap().contains("owned/fail-delete"));
+    assert!(
+        panic
+            .downcast_ref::<String>()
+            .unwrap()
+            .contains("owned/fail-delete")
+    );
 }
 
 #[tokio::test]
@@ -215,4 +224,63 @@ async fn test_delete_panic_is_reported_and_later_keys_are_still_cleaned() {
     assert!(errors[0].contains("injected delete panic"));
     assert!(exists(base.as_ref(), &panic_key).await);
     assert!(!exists(base.as_ref(), &later_key).await);
+}
+
+#[tokio::test]
+async fn test_cleanup_retry_does_not_reclaim_a_key_recreated_after_success() {
+    use std::collections::HashSet;
+    use std::sync::Mutex;
+
+    let store = Arc::new(InMemory::new());
+    let cleaned = Path::from("owned/cleaned");
+    let retry = Path::from("owned/retry");
+    let ledger = Arc::new(Mutex::new(HashSet::from([cleaned.clone(), retry.clone()])));
+    put(store.as_ref(), &cleaned).await;
+    put(store.as_ref(), &retry).await;
+    let retry_once = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let store_for_delete = Arc::clone(&store);
+    let retry_for_delete = retry.clone();
+    let retry_once_for_delete = Arc::clone(&retry_once);
+    let (outcome, errors) = common::exact_key_cleanup::run_with_exact_key_cleanup_ledger_using(
+        Arc::clone(&ledger),
+        async { Ok(()) },
+        move |key| {
+            let store = Arc::clone(&store_for_delete);
+            let retry = retry_for_delete.clone();
+            let fail = Arc::clone(&retry_once_for_delete);
+            async move {
+                if key == retry && fail.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                    return Err(object_store::Error::Generic {
+                        store: "test",
+                        source: Box::new(io::Error::other("retry later")),
+                    });
+                }
+                store.delete(&key).await
+            }
+        },
+    )
+    .await;
+    assert!(outcome.is_ok_and(|result| result.is_ok()));
+    assert_eq!(errors.len(), 1);
+    put(store.as_ref(), &cleaned).await;
+    let store_for_delete = Arc::clone(&store);
+    let (outcome, errors) = common::exact_key_cleanup::run_with_exact_key_cleanup_ledger_using(
+        Arc::clone(&ledger),
+        async { Ok(()) },
+        move |key| {
+            let store = Arc::clone(&store_for_delete);
+            async move { store.delete(&key).await }
+        },
+    )
+    .await;
+    assert!(outcome.is_ok_and(|result| result.is_ok()));
+    assert!(errors.is_empty());
+    assert!(
+        exists(store.as_ref(), &cleaned).await,
+        "retry must leave a replacement at an already-cleaned key"
+    );
+    assert!(
+        !exists(store.as_ref(), &retry).await,
+        "the unresolved key must be retried"
+    );
 }

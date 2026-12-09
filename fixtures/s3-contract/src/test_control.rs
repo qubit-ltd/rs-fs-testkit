@@ -80,6 +80,24 @@ impl TestControl {
             .collect()
     }
 
+    /// Takes the exact keys whose create requests were confirmed.
+    pub fn take_created_keys(&self) -> Vec<String> {
+        std::mem::take(&mut *self.0.created_keys.lock().expect("created key ledger"))
+            .into_iter()
+            .collect()
+    }
+
+    /// Returns create requests whose outcome did not establish ownership.
+    pub fn pending_create_keys(&self) -> Vec<String> {
+        self.0
+            .pending_create_keys
+            .lock()
+            .expect("pending create ledger")
+            .iter()
+            .cloned()
+            .collect()
+    }
+
     /// Acknowledges arrival at the armed stage without advancing the operation.
     ///
     /// # Parameters
@@ -108,7 +126,10 @@ impl TestControl {
     /// * `stage` — operation boundary at which the adapter should pause.
     pub fn arm(&self, stage: TestStage) {
         let mut gate = self.0.gate.lock().expect("test gate lock");
-        assert!(gate.stage.is_none(), "release the previous test gate before rearming");
+        assert!(
+            gate.stage.is_none(),
+            "release the previous test gate before rearming"
+        );
         self.0.accepted.store(0, Ordering::SeqCst);
         gate.stage = Some(stage);
         gate.reached = false;
@@ -185,8 +206,33 @@ impl TestControl {
     /// # Parameters
     ///
     /// - `key`: Exact object key confirmed as created by the SDK.
-    pub(crate) fn record_created(&self, key: String) {
-        self.0.created_keys.lock().expect("created key ledger").insert(key);
+    pub fn begin_create(&self, key: String) {
+        self.0
+            .pending_create_keys
+            .lock()
+            .expect("pending create ledger")
+            .insert(key);
+    }
+
+    pub fn record_created(&self, key: String) {
+        self.0
+            .pending_create_keys
+            .lock()
+            .expect("pending create ledger")
+            .remove(&key);
+        self.0
+            .created_keys
+            .lock()
+            .expect("created key ledger")
+            .insert(key);
+    }
+
+    pub fn reject_create(&self, key: &str) {
+        self.0
+            .pending_create_keys
+            .lock()
+            .expect("pending create ledger")
+            .remove(key);
     }
 
     /// Records one abort attempt and consumes a configured one-shot failure.
