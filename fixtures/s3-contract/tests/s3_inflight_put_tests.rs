@@ -143,6 +143,7 @@ async fn test_fixture_teardown_recovers_committed_put_after_response_is_lost() {
         .expect("local listener");
     let address = listener.local_addr().expect("listener address");
     let (put_seen_tx, put_seen_rx) = tokio::sync::oneshot::channel();
+    let (server_result_tx, server_result_rx) = tokio::sync::oneshot::channel();
     let server = tokio::spawn(async move {
         let (mut put_socket, _) = listener.accept().await.expect("PUT connection");
         let put_headers = read_complete_http_request(&mut put_socket).await;
@@ -192,7 +193,9 @@ async fn test_fixture_teardown_recovers_committed_put_after_response_is_lost() {
         let _ = put_socket
             .write_all(b"HTTP/1.1 200 OK\r\nETag: \"owned\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
             .await;
-        (marker, head_count, delete_count, present)
+        server_result_tx
+            .send((marker, head_count, delete_count, present))
+            .expect("scenario receives server assertions");
     });
 
     let config = S3ContractConfig {
@@ -228,32 +231,48 @@ async fn test_fixture_teardown_recovers_committed_put_after_response_is_lost() {
             WriteOptions::default().with_disposition(WriteDisposition::CreateNew),
         )
         .expect("create operation");
-    let mut execution = Box::pin(operation.execute());
-    let request_marker = tokio::select! {
-        result = &mut execution => panic!("PUT completed before the delayed response: {result:?}"),
-        marker = put_seen_rx => marker.expect("backend committed PUT"),
-    };
-    drop(execution);
-    assert_eq!(fixture.control.pending_create_keys(), vec!["committed-inflight/key"]);
+    common::http_support::run_http_scenario(
+        "committed inflight PUT fixture teardown",
+        server,
+        || {},
+        async move {
+            let mut execution = Box::pin(operation.execute());
+            let request_marker = tokio::select! {
+                result = &mut execution => {
+                    return Err(format!("PUT completed before the delayed response: {result:?}"));
+                }
+                marker = put_seen_rx => {
+                    marker.map_err(|error| format!("backend PUT handshake failed: {error}"))?
+                }
+            };
+            drop(execution);
+            assert_eq!(fixture.control.pending_create_keys(), vec!["committed-inflight/key"]);
 
-    let Some(AsyncWriterRecovery::Opened(mut writer)) = operation.take_recovery() else {
-        panic!("cancelled create remains recoverable")
-    };
-    assert_eq!(
-        writer.abort_async().await.expect("abort observation"),
-        WriteAbortOutcome::Indeterminate
-    );
+            let Some(AsyncWriterRecovery::Opened(mut writer)) = operation.take_recovery() else {
+                return Err("cancelled create remains recoverable".into());
+            };
+            assert_eq!(
+                writer.abort_async().await.expect("abort observation"),
+                WriteAbortOutcome::Indeterminate
+            );
 
-    fixture
-        .teardown()
-        .await
-        .expect("HEAD marker proves the committed create belongs to this fixture");
-    assert!(fixture.control.pending_create_keys().is_empty());
-    let (stored_marker, head_count, delete_count, present) = server.await.expect("mock S3 server");
-    assert_eq!(stored_marker, request_marker);
-    assert_eq!(head_count, 2);
-    assert_eq!(delete_count, 1);
-    assert!(!present);
+            fixture
+                .teardown()
+                .await
+                .map_err(|error| format!("fixture teardown failed: {error}"))?;
+            assert!(fixture.control.pending_create_keys().is_empty());
+            let (stored_marker, head_count, delete_count, present) = server_result_rx
+                .await
+                .map_err(|error| format!("mock server result missing: {error}"))?;
+            assert_eq!(stored_marker, request_marker);
+            assert_eq!(head_count, 2);
+            assert_eq!(delete_count, 1);
+            assert!(!present);
+            Ok(())
+        },
+    )
+    .await
+    .expect("inflight PUT teardown completed and server assertions passed");
 }
 
 async fn read_complete_http_request(socket: &mut tokio::net::TcpStream) -> String {
@@ -425,17 +444,45 @@ async fn test_http_put_without_ack_reports_deadline_and_reaps_server() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn test_http_scenario_reaps_server_pending_after_successful_scenario() {
+async fn test_http_scenario_deadline_reports_blocked_phase_and_reaps_both_tasks() {
+    use std::sync::atomic::AtomicBool;
+    use std::sync::atomic::Ordering;
+
+    struct DropFlag(Arc<AtomicBool>);
+    impl Drop for DropFlag {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    let server_stopped = Arc::new(AtomicBool::new(false));
+    let server_drop_flag = DropFlag(Arc::clone(&server_stopped));
     let server = tokio::spawn(async move {
+        let _drop_flag = server_drop_flag;
         std::future::pending::<()>().await;
     });
-    let result =
-        common::http_support::run_http_scenario("completed PUT with pending server", server, || {}, async { Ok(()) })
-            .await;
-    let error = result.expect_err("permanently pending server must hit its join deadline");
-    assert!(error.contains("completed PUT with pending server"), "{error}");
-    assert!(error.contains("server join exceeded 5 second deadline"), "{error}");
+
+    let scenario_stopped = Arc::new(AtomicBool::new(false));
+    let scenario_drop_flag = DropFlag(Arc::clone(&scenario_stopped));
+    let result = common::http_support::run_http_scenario_until(
+        "blocked PUT handshake",
+        server,
+        || {},
+        async move {
+            let _drop_flag = scenario_drop_flag;
+            std::future::pending::<Result<(), String>>().await
+        },
+        tokio::time::sleep(std::time::Duration::from_secs(60)),
+        "PUT handshake deadline reached",
+    )
+    .await;
+    let error = result.expect_err("blocked handshake must hit its controlled deadline");
+    assert!(error.contains("blocked PUT handshake"), "{error}");
+    assert!(error.contains("PUT handshake deadline reached"), "{error}");
+    assert!(error.contains("scenario task reaped"), "{error}");
     assert!(error.contains("server task reaped"), "{error}");
+    assert!(scenario_stopped.load(Ordering::SeqCst));
+    assert!(server_stopped.load(Ordering::SeqCst));
 }
 
 #[tokio::test]
