@@ -21,19 +21,20 @@ use std::fmt::Result as FmtResult;
 /// - `T`: The synchronous or asynchronous temporary resource whose recovery
 ///   remains the caller's responsibility after it is taken.
 ///
-/// A temporary resource check in a contract suite can report this value when a
-/// provider operation fails while the resource is still available. Downcast
-/// the failure's source to this type to recover the resource. Taking it
-/// transfers recovery responsibility to the caller. Formatting does not
-/// inspect the resource or invoke the provider's error formatter. When
-/// diagnostic context is combined with a temporary failure, its direct
-/// `Error::source` remains available through the public recovery pattern below.
-/// For an interrupted asynchronous execution future, inspect
-/// `AsyncFileSystemContractSuite::run().cleanup().failures()` to locate the
-/// retained failure; then follow the same `ContractSource` take and downcast
-/// pattern. Recover that provider-owned temporary resource separately from
-/// calling `AsyncFileSystemContractSuite::finish()` for suite cleanup. Neither
-/// action clears the interrupted check's failure.
+/// A temporary resource check can report this value when an operation returns
+/// an error while the resource is still available and the check retains both in
+/// this typed failure. Follow the returned failure's source chain to
+/// [`crate::ContractSource`], take it, and downcast the owned source to this
+/// type. Taking it transfers recovery responsibility to the caller. Formatting
+/// does not inspect the resource or invoke the provider's error formatter.
+///
+/// An outer asynchronous execution future being dropped does not by itself
+/// make a local temporary resource available through this type. Inspect
+/// [`crate::AsyncFileSystemContractSuite::run`] for interruption evidence
+/// actually retained by the suite; fixture owners remain responsible for
+/// cleanup of resources not present in that evidence. Suite cleanup through
+/// [`crate::AsyncFileSystemContractSuite::finish`] does not recover a provider
+/// temporary session or clear the interrupted check's failure.
 ///
 /// # Examples
 ///

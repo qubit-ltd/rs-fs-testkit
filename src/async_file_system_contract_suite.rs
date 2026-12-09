@@ -145,21 +145,24 @@ impl<'a> AsyncFileSystemContractSuite<'a> {
         self.context.report()
     }
 
-    /// Returns retained evidence, including an interrupted execution session.
+    /// Returns retained evidence, including registered interruption evidence.
     ///
     /// After an outer execution future is dropped, inspect
-    /// `run().cleanup().failures()` to locate the interrupted check and its
-    /// `ContractSource`. Taking that source transfers recovery responsibility.
-    /// Copy and write cancellation checks may retain a
+    /// `run().cleanup().failures()` for evidence actually registered by the
+    /// suite. Copy and write cancellation checks can retain a
     /// `ContractWriterFailure<AsyncCopyOperation>` or
     /// `ContractWriterFailure<AsyncWriteAllOperation>`; inspect the owning
-    /// operation and take its recovery writer when one is available. If an
-    /// abort is itself interrupted, the source may instead retain a
-    /// `ContractWriterFailure<AsyncFileWriter>` for retry. Recover or
-    /// explicitly abort that provider writer before using `finish` for
-    /// suite-recorded cleanup and fixture teardown. Neither recovery nor
-    /// successful cleanup clears the interruption or satisfies the failed
-    /// check.
+    /// operation and take its recovery writer when one is available. If the
+    /// suite's guarded abort is interrupted, its source can retain a
+    /// `ContractWriterFailure<AsyncFileWriter>` for retry. Taking recovery
+    /// transfers writer ownership to the caller. If the caller drops its own
+    /// `abort_async` future, it must keep and recover or clean up that writer
+    /// according to the backend contract; this suite cannot reacquire it or
+    /// register evidence for that caller-owned abort. The fixture owner is
+    /// responsible for cleanup of resources the report does not retain.
+    /// `finish` retries only suite-recorded cleanup and fixture teardown.
+    /// Neither recovery nor successful cleanup clears the interruption or
+    /// satisfies the failed check.
     ///
     /// # Returns
     ///

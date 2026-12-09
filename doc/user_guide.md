@@ -367,40 +367,47 @@ has opened. Take and downcast the `ContractSource`; `error()` is the original
 diagnostic `ContractFailure`, and `writer_mut()` exposes the operation. If it
 has recovery, call `take_recovery()` and match `AsyncWriterRecovery::Opened`
 or `AsyncWriterRecovery::Rejected`; both variants own a writer that can be
-explicitly aborted with `abort_async()`. Execution failures before the requested stage continue to use
-`ContractAsyncWriteFailure` or `ContractAsyncCopyFailure`, whose
-`operation_mut()` exposes the operation. Taking either source transfers the
-recovery duty; dropping the value does not perform async I/O.
+explicitly aborted with `abort_async()`. While the suite owns the operation,
+its recovery guard retains the operation or writer and registers interruption
+evidence if the suite's abort future is dropped. Execution failures before the
+requested stage continue to use `ContractAsyncWriteFailure` or
+`ContractAsyncCopyFailure`, whose `operation_mut()` exposes the operation.
+Once you take recovery from either source, you own the writer: if you start and
+drop your own `abort_async()` future, keep the writer and recover or clean it
+according to the backend contract. The suite cannot reacquire that writer or
+register evidence for your caller-owned abort.
 
 After an outer `run_check`, `run_contract`, or `run_all` future is dropped,
-locate the interrupted check in `suite.run().cleanup().failures()`. For each
-failure, follow `std::error::Error::source` to `ContractSource`, take it once,
-and downcast the owned value. Copy and write cancellation checks retain
+inspect `suite.run().cleanup().failures()` for the interruption evidence that
+was actually registered. If a failure contains a `ContractSource`, follow
+`std::error::Error::source`, take that source once, and downcast the owned
+value. Copy and write cancellation checks can retain
 `ContractWriterFailure<AsyncCopyOperation>` and
 `ContractWriterFailure<AsyncWriteAllOperation>`, respectively. Use
-`writer_mut()` to inspect the operation and `take_recovery()` to obtain its
+`writer_mut()` and `take_recovery()` to inspect an operation and obtain its
 `AsyncWriterRecovery`; handle either `Opened` or `Rejected` by explicitly
-aborting its writer. If that recovery abort is interrupted, downcast the new
-source to `ContractWriterFailure<AsyncFileWriter>` and retry the retained
-writer. The source and writer types show which recovery action is still owned;
-`suite.finish().await` only retries suite-recorded cleanup and fixture teardown.
-Neither provider recovery nor successful cleanup erases the historical
-failure or satisfies the interrupted check. If recovery or teardown remains
-incomplete, keep the fixture owner alive and arrange provider-specific
-recovery.
+aborting its writer. If the suite's guarded recovery abort is interrupted, its
+registered source can retain `ContractWriterFailure<AsyncFileWriter>` for a
+retry. These sources describe resources still owned by the suite when
+interruption occurred. `suite.finish().await` retries only suite-recorded
+cleanup and fixture teardown. The fixture owner remains responsible for
+resources that the report does not retain; neither successful cleanup nor
+provider recovery erases historical failure evidence or satisfies the
+interrupted check.
 
-Temporary-resource failures retain `ContractTempFailure<T>`, where `T` is the
-concrete synchronous or asynchronous temporary file or directory type. Take and
-downcast the `ContractSource`, inspect the original error with `error()`, then use
-`resource_mut()` for explicit recovery. Ownership transfer does not clear the
-failed run, and dropping the wrapper does not perform asynchronous cleanup.
-After an outer async execution future is dropped, locate its interrupted check
-in `suite.run().cleanup().failures()`, then take and downcast the failure's
-`ContractSource` to `ContractTempFailure<T>`. Recover the provider-owned
-temporary resource according to its concrete sync or async type. This provider
-session recovery is separate from `suite.finish().await`, which retries the
-suite's recorded facade cleanup and fixture teardown. A successful recovery or
-`finish` retry does not satisfy the interrupted check.
+A temporary-operation error returned by a check can retain
+`ContractTempFailure<T>`, where `T` is the concrete synchronous or asynchronous
+temporary file or directory type. Follow that returned failure's source chain
+to `ContractSource`, take it once, downcast to `ContractTempFailure<T>`, inspect
+the original error with `error()`, and use `resource_mut()` for explicit
+recovery or cleanup. This applies only when the explicit error branch retained
+the resource in that typed source. If an outer async execution future is
+instead dropped while a local temporary operation is still being driven, use
+only the interruption evidence actually present in the run report; do not
+expect that local resource to be recoverable from a `ContractSource`.
+`suite.finish().await` retries suite-recorded facade cleanup and fixture
+teardown, so the fixture owner must handle any remaining cleanup responsibility.
+Neither path clears the historical failure or satisfies the interrupted check.
 
 Before keep or persist, temporary-file checks seed non-empty `b"temp-data"`
 through `write_file_out_of_band` and independently confirm it with `read_file`.
