@@ -390,7 +390,11 @@ async fn test_ambiguous_delete_response_does_not_delete_same_key_replacement() {
         )
         .await
         .unwrap();
-    fixture.teardown().await.expect("indeterminate key is not retried");
+    let pending = fixture
+        .teardown()
+        .await
+        .expect_err("indeterminate key is retained and remains diagnosable");
+    assert!(pending.to_string().contains("ambiguous-delete/key"));
 
     assert_eq!(fixture.delete_attempts(), vec![ambiguous.clone()]);
     assert_eq!(
@@ -471,4 +475,100 @@ async fn test_fixture_teardown_aggregates_pending_create_and_delete_failures() {
     assert_eq!(fixture.delete_attempts().len(), 5);
     assert!(!exists(&fixture.store, &failed).await);
     assert!(!exists(&fixture.store, &failed_again).await);
+}
+
+#[tokio::test]
+async fn test_fixture_teardown_retains_object_when_create_marker_is_missing_or_mismatched() {
+    use qubit_fs::write::WriteDisposition;
+    use qubit_fs::write::WriteOptions;
+    use qubit_fs_testkit::AsyncFileSystemFixture;
+
+    for (prefix, marker) in [("missing-marker", None), ("mismatched-marker", Some("other"))] {
+        let fixture = common::Fixture::memory(prefix);
+        let key = Path::from(format!("{prefix}/key"));
+        let mut write = fixture
+            .filesystem
+            .begin_write_all(
+                qubit_fs::Path::parse_literal("key").unwrap(),
+                b"original".to_vec(),
+                WriteOptions::default().with_disposition(WriteDisposition::CreateNew),
+            )
+            .unwrap();
+        write.execute().await.unwrap();
+
+        let attributes = marker
+            .map(|marker| {
+                [(
+                    object_store::Attribute::Metadata("qubit-fixture-create-id".into()),
+                    marker,
+                )]
+                .into_iter()
+                .collect()
+            })
+            .unwrap_or_default();
+        fixture
+            .store
+            .put_opts(
+                &key,
+                Bytes::from_static(b"replacement").into(),
+                object_store::PutOptions {
+                    mode: object_store::PutMode::Overwrite,
+                    attributes,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+
+        let error = fixture
+            .teardown()
+            .await
+            .expect_err("unverified ownership must retain the object");
+        assert!(error.to_string().contains("verify create ownership"));
+        assert_eq!(fixture.delete_attempts().len(), 0);
+        assert_eq!(
+            fixture.store.get(&key).await.unwrap().bytes().await.unwrap().as_ref(),
+            b"replacement"
+        );
+    }
+}
+
+#[tokio::test]
+async fn test_dropped_teardown_future_keeps_delete_outcome_unresolved() {
+    use qubit_fs::write::WriteDisposition;
+    use qubit_fs::write::WriteOptions;
+    use qubit_fs_testkit::AsyncFileSystemFixture;
+
+    let fixture = common::Fixture::memory("dropped-delete");
+    let key = Path::from("dropped-delete/key");
+    let mut write = fixture
+        .filesystem
+        .begin_write_all(
+            qubit_fs::Path::parse_literal("key").unwrap(),
+            b"owned".to_vec(),
+            WriteOptions::default().with_disposition(WriteDisposition::CreateNew),
+        )
+        .unwrap();
+    write.execute().await.unwrap();
+    fixture.hold_delete_response_once();
+
+    let mut teardown = Box::pin(fixture.teardown());
+    tokio::select! {
+        result = &mut teardown => panic!("teardown settled before the held delete response: {result:?}"),
+        () = fixture.wait_for_delete_response() => {},
+    }
+    drop(teardown);
+    assert!(!exists(&fixture.store, &key).await);
+
+    let error = fixture
+        .teardown()
+        .await
+        .expect_err("a dropped teardown must retain unresolved deletion evidence");
+    assert!(
+        error
+            .to_string()
+            .contains("delete outcome unresolved after cancellation")
+    );
+    assert_eq!(fixture.delete_attempts(), vec![key.clone()]);
+    assert!(!exists(&fixture.store, &key).await);
 }

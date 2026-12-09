@@ -255,6 +255,7 @@ impl AsyncFileWriteSession for S3WriteSession {
                     payload.into(),
                     PutOptions {
                         mode: this.mode.clone(),
+                        attributes: this.control.attributes_for_write(&this.key.to_string(), create_request),
                         ..Default::default()
                     },
                 )

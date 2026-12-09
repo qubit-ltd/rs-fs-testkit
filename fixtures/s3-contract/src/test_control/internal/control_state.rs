@@ -6,23 +6,13 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
-use std::collections::HashMap;
-use std::collections::HashSet;
 use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::AtomicUsize;
 
+use super::create_ledger::CreateLedger;
 use super::gate::Gate;
-
-/// Create requests are transferred and snapshotted under one lock.
-#[derive(Default)]
-pub(in crate::test_control) struct CreateLedger {
-    /// Exact keys whose PUT was confirmed successful by the SDK.
-    pub(in crate::test_control) created_keys: HashSet<String>,
-    /// Create requests that were dispatched but not confirmed or rejected.
-    pub(in crate::test_control) pending_creates: HashMap<u64, String>,
-}
 
 /// Shared counters and gate state used by a test control handle.
 #[derive(Default)]

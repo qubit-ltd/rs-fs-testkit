@@ -45,6 +45,7 @@ async fn test_cancelled_inflight_put_remains_indeterminate_during_abort() {
             request.extend_from_slice(&chunk[..count]);
             if let Some(boundary) = request.windows(4).position(|bytes| bytes == b"\r\n\r\n") {
                 let headers = String::from_utf8_lossy(&request[..boundary]).to_ascii_lowercase();
+                assert!(headers.contains("x-amz-meta-qubit-fixture-create-id:"), "{headers}");
                 let length: usize = headers
                     .lines()
                     .find_map(|line| line.strip_prefix("content-length:"))
