@@ -45,6 +45,7 @@ async fn test_cancelled_inflight_put_remains_indeterminate_during_abort() {
             request.extend_from_slice(&chunk[..count]);
             if let Some(boundary) = request.windows(4).position(|bytes| bytes == b"\r\n\r\n") {
                 let headers = String::from_utf8_lossy(&request[..boundary]).to_ascii_lowercase();
+                assert!(headers.contains("x-amz-meta-qubit-fixture-create-id:"), "{headers}");
                 let length: usize = headers
                     .lines()
                     .find_map(|line| line.strip_prefix("content-length:"))
@@ -127,6 +128,157 @@ async fn test_cancelled_inflight_put_remains_indeterminate_during_abort() {
     )
     .await
     .expect("inflight PUT completed and server was joined");
+}
+
+#[tokio::test]
+async fn test_fixture_teardown_recovers_committed_put_after_response_is_lost() {
+    use qubit_fs::write::AsyncWriterRecovery;
+    use qubit_fs::write::WriteAbortOutcome;
+    use qubit_fs::write::WriteDisposition;
+    use qubit_fs::write::WriteOptions;
+    use qubit_fs_testkit::AsyncFileSystemFixture;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("local listener");
+    let address = listener.local_addr().expect("listener address");
+    let (put_seen_tx, put_seen_rx) = tokio::sync::oneshot::channel();
+    let server = tokio::spawn(async move {
+        let (mut put_socket, _) = listener.accept().await.expect("PUT connection");
+        let put_headers = read_complete_http_request(&mut put_socket).await;
+        assert!(put_headers.starts_with("put "), "{put_headers}");
+        let marker = put_headers
+            .lines()
+            .find_map(|line| line.strip_prefix("x-amz-meta-qubit-fixture-create-id:"))
+            .expect("create marker header")
+            .trim()
+            .to_owned();
+        // The backend commits the object, then withholds the PUT response.
+        put_seen_tx.send(marker.clone()).expect("PUT observation");
+
+        let mut present = true;
+        let mut head_count = 0;
+        let mut delete_count = 0;
+        while delete_count == 0 {
+            let (mut socket, _) = listener.accept().await.expect("teardown request");
+            let request = read_complete_http_request(&mut socket).await;
+            if request.starts_with("head ") {
+                assert!(present, "HEAD after deletion must not claim the object exists");
+                head_count += 1;
+                socket
+                    .write_all(
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: 7\r\nETag: \"owned\"\r\nLast-Modified: Wed, 21 Oct 2015 07:28:00 GMT\r\nx-amz-meta-qubit-fixture-create-id: {marker}\r\nConnection: close\r\n\r\n"
+                        )
+                        .as_bytes(),
+                    )
+                    .await
+                    .expect("HEAD response");
+            } else if request.starts_with("post ") && request.contains("?delete") {
+                assert!(present, "teardown may delete only the committed object");
+                present = false;
+                delete_count += 1;
+                socket
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 129\r\nConnection: close\r\n\r\n<DeleteResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Deleted><Key>committed-inflight/key</Key></Deleted></DeleteResult>")
+                    .await
+                    .expect("DELETE response");
+            } else {
+                panic!("unexpected teardown request: {request}");
+            }
+        }
+        assert_eq!(head_count, 2, "resolve pending PUT, then recheck ownership");
+        assert!(!present);
+        // A late acknowledgement cannot reach the dropped SDK future.
+        let _ = put_socket
+            .write_all(b"HTTP/1.1 200 OK\r\nETag: \"owned\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .await;
+        (marker, head_count, delete_count, present)
+    });
+
+    let config = S3ContractConfig {
+        endpoint: format!("http://{address}"),
+        bucket: "fixture".into(),
+        region: "test-region".into(),
+        access_key_id: "test".into(),
+        secret_access_key: "test".into(),
+        prefix: "committed-inflight".into(),
+        allow_http: true,
+    };
+    let store: Arc<dyn ObjectStore> = Arc::new(
+        object_store::aws::AmazonS3Builder::new()
+            .with_endpoint(&config.endpoint)
+            .with_allow_http(true)
+            .with_bucket_name(&config.bucket)
+            .with_region(&config.region)
+            .with_access_key_id(&config.access_key_id)
+            .with_secret_access_key(&config.secret_access_key)
+            .with_retry(object_store::RetryConfig {
+                max_retries: 0,
+                ..Default::default()
+            })
+            .build()
+            .expect("local HTTP S3 SDK client"),
+    );
+    let fixture = common::Fixture::new(config, store);
+    let mut operation = fixture
+        .filesystem
+        .begin_write_all(
+            Path::parse_literal("key").expect("logical key"),
+            b"payload".to_vec(),
+            WriteOptions::default().with_disposition(WriteDisposition::CreateNew),
+        )
+        .expect("create operation");
+    let mut execution = Box::pin(operation.execute());
+    let request_marker = tokio::select! {
+        result = &mut execution => panic!("PUT completed before the delayed response: {result:?}"),
+        marker = put_seen_rx => marker.expect("backend committed PUT"),
+    };
+    drop(execution);
+    assert_eq!(fixture.control.pending_create_keys(), vec!["committed-inflight/key"]);
+
+    let Some(AsyncWriterRecovery::Opened(mut writer)) = operation.take_recovery() else {
+        panic!("cancelled create remains recoverable")
+    };
+    assert_eq!(
+        writer.abort_async().await.expect("abort observation"),
+        WriteAbortOutcome::Indeterminate
+    );
+
+    fixture
+        .teardown()
+        .await
+        .expect("HEAD marker proves the committed create belongs to this fixture");
+    assert!(fixture.control.pending_create_keys().is_empty());
+    let (stored_marker, head_count, delete_count, present) = server.await.expect("mock S3 server");
+    assert_eq!(stored_marker, request_marker);
+    assert_eq!(head_count, 2);
+    assert_eq!(delete_count, 1);
+    assert!(!present);
+}
+
+async fn read_complete_http_request(socket: &mut tokio::net::TcpStream) -> String {
+    let mut request = Vec::new();
+    let mut chunk = [0; 4096];
+    loop {
+        let count = socket.read(&mut chunk).await.expect("request bytes");
+        assert!(count > 0, "request closed before complete body");
+        request.extend_from_slice(&chunk[..count]);
+        let Some(boundary) = request.windows(4).position(|bytes| bytes == b"\r\n\r\n") else {
+            continue;
+        };
+        let headers = String::from_utf8_lossy(&request[..boundary]).to_ascii_lowercase();
+        let content_length = headers
+            .lines()
+            .find_map(|line| line.strip_prefix("content-length:"))
+            .map(str::trim)
+            .map(str::parse::<usize>)
+            .transpose()
+            .expect("valid content length")
+            .unwrap_or(0);
+        if request.len() >= boundary + 4 + content_length {
+            return headers;
+        }
+    }
 }
 
 #[tokio::test]

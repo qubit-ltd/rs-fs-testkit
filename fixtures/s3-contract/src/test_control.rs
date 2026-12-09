@@ -12,6 +12,9 @@ use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
 
+use object_store::Attribute;
+use object_store::Attributes;
+
 use crate::TestStage;
 use crate::test_control::internal::ControlState;
 
@@ -77,36 +80,32 @@ impl TestControl {
             .expect("create ledger")
             .created_keys
             .iter()
-            .cloned()
+            .map(|(key, _)| key.clone())
             .collect()
     }
 
     /// Takes the exact keys whose create requests were confirmed.
     pub fn take_created_keys(&self) -> Vec<String> {
-        std::mem::take(
-            &mut self
-                .0
-                .create_ledger
-                .lock()
-                .expect("create ledger")
-                .created_keys,
-        )
-        .into_iter()
-        .collect()
+        std::mem::take(&mut self.0.create_ledger.lock().expect("create ledger").created_keys)
+            .into_keys()
+            .collect()
     }
 
-    /// Atomically snapshots confirmed and unresolved create requests for teardown.
+    /// Atomically snapshots confirmed and unresolved create requests for
+    /// teardown.
     ///
     /// # Returns
     ///
     /// Confirmed keys followed by keys whose create outcomes remain unresolved.
     #[doc(hidden)]
-    pub fn take_create_snapshot(&self) -> (Vec<String>, Vec<String>) {
+    pub fn take_create_snapshot(&self) -> (Vec<(String, String)>, Vec<(u64, String, String)>) {
         let mut ledger = self.0.create_ledger.lock().expect("create ledger");
-        let created = std::mem::take(&mut ledger.created_keys)
-            .into_iter()
+        let created = std::mem::take(&mut ledger.created_keys).into_iter().collect();
+        let pending = ledger
+            .pending_creates
+            .iter()
+            .map(|(request_id, (key, marker))| (*request_id, key.clone(), marker.clone()))
             .collect();
-        let pending = ledger.pending_creates.values().cloned().collect();
         (created, pending)
     }
 
@@ -124,7 +123,7 @@ impl TestControl {
             .expect("create ledger")
             .pending_creates
             .values()
-            .cloned()
+            .map(|(key, _)| key.clone())
             .collect()
     }
 
@@ -156,10 +155,7 @@ impl TestControl {
     /// * `stage` — operation boundary at which the adapter should pause.
     pub fn arm(&self, stage: TestStage) {
         let mut gate = self.0.gate.lock().expect("test gate lock");
-        assert!(
-            gate.stage.is_none(),
-            "release the previous test gate before rearming"
-        );
+        assert!(gate.stage.is_none(), "release the previous test gate before rearming");
         self.0.accepted.store(0, Ordering::SeqCst);
         gate.stage = Some(stage);
         gate.reached = false;
@@ -249,8 +245,62 @@ impl TestControl {
             .lock()
             .expect("create ledger")
             .pending_creates
-            .insert(request_id, key);
+            .insert(request_id, (key, request_id.to_string()));
         request_id
+    }
+
+    /// Returns the unique S3 metadata marker associated with one create
+    /// attempt.
+    ///
+    /// # Parameters
+    ///
+    /// - `request_id`: Identity returned by [`Self::begin_create`].
+    pub fn create_marker(&self, request_id: u64) -> String {
+        request_id.to_string()
+    }
+
+    /// Builds the SDK attributes that bind a created object to its attempt.
+    ///
+    /// # Parameters
+    ///
+    /// - `request_id`: Identity returned by [`Self::begin_create`].
+    pub fn create_attributes(&self, request_id: u64) -> Attributes {
+        [(
+            Attribute::Metadata("qubit-fixture-create-id".into()),
+            self.create_marker(request_id),
+        )]
+        .into_iter()
+        .collect()
+    }
+
+    /// Returns the current attempt marker for new objects and preserves the
+    /// existing marker when a fixture updates an object it already owns.
+    ///
+    /// # Parameters
+    ///
+    /// - `key`: Exact SDK key being written.
+    /// - `request_id`: New create identity, or `None` to preserve existing
+    ///   owned-object metadata.
+    pub fn attributes_for_write(&self, key: &str, request_id: Option<u64>) -> Attributes {
+        let marker = request_id.map_or_else(
+            || {
+                self.0
+                    .create_ledger
+                    .lock()
+                    .expect("create ledger")
+                    .created_keys
+                    .get(key)
+                    .cloned()
+            },
+            |request_id| Some(self.create_marker(request_id)),
+        );
+        marker
+            .map(|marker| {
+                [(Attribute::Metadata("qubit-fixture-create-id".into()), marker)]
+                    .into_iter()
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     /// Moves this confirmed request's exact key into the owned-key ledger.
@@ -260,8 +310,8 @@ impl TestControl {
     /// - `request_id`: Identity returned by `begin_create`.
     pub fn record_created(&self, request_id: u64) {
         let mut ledger = self.0.create_ledger.lock().expect("create ledger");
-        if let Some(key) = ledger.pending_creates.remove(&request_id) {
-            ledger.created_keys.insert(key);
+        if let Some((key, marker)) = ledger.pending_creates.remove(&request_id) {
+            ledger.created_keys.insert(key, marker);
         }
     }
 
@@ -321,7 +371,8 @@ mod tests {
         settlement.join().expect("create settlement thread");
 
         assert!(
-            confirmed.contains(&key) ^ unresolved.contains(&key),
+            confirmed.iter().any(|(candidate, _)| candidate == &key)
+                ^ unresolved.iter().any(|(_, candidate, _)| candidate == &key),
             "teardown must observe the confirmed key or its unresolved request"
         );
     }
