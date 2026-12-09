@@ -28,7 +28,7 @@ jobs:
         with:
           toolchain: 1.94.0
       - name: Prepare sibling path dependencies
-        run: ./.infra/bin/prepare-local-path-dependencies.sh
+        run: ./.infra/bin/prepare-local-path-dependencies.sh --checkout-branch ../rs-fs https://github.com/qubit-ltd/rs-fs dev-starfish && ./.infra/bin/prepare-local-path-dependencies.sh --check-locked
       - name: Verify source candidate identity
         run: python3 -B scripts/check-fs-ecosystem.py --phase check --sibling-root ..
       - name: Test S3 contract fixture
@@ -45,7 +45,7 @@ jobs:
         with:
           toolchain: 1.94.0
       - name: Prepare sibling path dependencies
-        run: ./.infra/bin/prepare-local-path-dependencies.sh
+        run: ./.infra/bin/prepare-local-path-dependencies.sh --checkout-branch ../rs-fs https://github.com/qubit-ltd/rs-fs dev-starfish && ./.infra/bin/prepare-local-path-dependencies.sh --check-locked
       - name: Verify source candidate identity
         run: python3 -B scripts/check-fs-ecosystem.py --phase check --sibling-root ..
 
