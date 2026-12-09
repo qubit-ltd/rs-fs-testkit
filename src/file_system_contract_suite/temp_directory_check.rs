@@ -43,7 +43,20 @@ impl FileSystemContractSuite<'_> {
     ///
     /// Returns a contract failure when creation, cleanup, persistence, or
     /// independent observation violates the selected lifecycle contract.
-    pub(super) fn execute_temp_directory(&mut self, id: ContractCheckId) -> Result<(), ContractFailure> {
+    pub(super) fn execute_temp_directory(&mut self, id: ContractCheckId) -> Result<Vec<String>, ContractFailure> {
+        self.temp_unverified.clear();
+        match self.execute_temp_directory_inner(id) {
+            Ok(()) => Ok(std::mem::take(&mut self.temp_unverified)),
+            Err(error) if self.temp_unverified.is_empty() => Err(error),
+            Err(error) => Err(ContractFailure::with_source(
+                format!("{}; {}", self.temp_unverified.join("; "), error.message()),
+                error,
+            )
+            .at(id)),
+        }
+    }
+
+    fn execute_temp_directory_inner(&mut self, id: ContractCheckId) -> Result<(), ContractFailure> {
         let filesystem = self.fixture.file_system();
         let mut options = TempOptions::default();
         let basic = id == ContractCheckId::TempDirectory;
@@ -423,13 +436,8 @@ impl FileSystemContractSuite<'_> {
                     )
                     .at(id));
                 }
-                self.context.record_check(
-                    id,
-                    crate::internal::check_catalog::specification(id).capability,
-                    crate::ContractCheckOutcome::Unverified {
-                        reason: "temporary publication needs fixture.exists_out_of_band to confirm a missing target"
-                            .to_owned(),
-                    },
+                self.temp_unverified.push(
+                    "temporary publication needs fixture.exists_out_of_band to confirm a missing target".to_owned(),
                 );
                 return Ok(());
             }
@@ -737,12 +745,7 @@ impl FileSystemContractSuite<'_> {
     /// - `reason`: Fixture limitation explaining why contents were not
     ///   verified.
     fn record_temp_directory_content_unverified(&mut self, id: ContractCheckId, reason: &str) {
-        self.context.record_check(
-            id,
-            crate::internal::check_catalog::specification(id).capability,
-            crate::ContractCheckOutcome::Unverified {
-                reason: reason.to_owned(),
-            },
-        );
+        let _ = id;
+        self.temp_unverified.push(reason.to_owned());
     }
 }

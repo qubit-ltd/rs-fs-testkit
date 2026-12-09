@@ -92,6 +92,16 @@ impl AsyncFileSystemContractSuite<'_> {
         } else {
             parent.clone()
         };
+        if recursive {
+            let child = qubit_fs::path::RelativePath::parse("child").map_err(
+                |error| ContractFailure::with_source("recursive directory child path is invalid", error).at(id),
+            )?;
+            verify_condition(
+                parent.semantics() == target.semantics() && parent.join(&child) == target,
+                id,
+                "recursive directory fixture paths must map to distinct direct parent and child paths",
+            )?;
+        }
         let capability = FileSystemCapability::CreateDirectory;
         let options = CreateDirectoryOptions::default().with_recursive(recursive);
         if !self.capable(capability) {

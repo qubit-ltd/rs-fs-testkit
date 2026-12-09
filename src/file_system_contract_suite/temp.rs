@@ -55,16 +55,20 @@ impl<'a> FileSystemContractSuite<'a> {
         let directory = self.capable(FileSystemCapability::TempDirectory);
         let outcome = match id {
             ContractCheckId::TempFile => {
-                self.execute_temp_file(id)?;
-                if file {
+                let reasons = self.execute_temp_file(id)?;
+                if !reasons.is_empty() {
+                    ContractCheckOutcome::Unverified { reason: reasons.join("; ") }
+                } else if file {
                     ContractCheckOutcome::Passed
                 } else {
                     ContractCheckOutcome::RejectedAsExpected
                 }
             }
             ContractCheckId::TempDirectory => {
-                self.execute_temp_directory(id)?;
-                if directory {
+                let reasons = self.execute_temp_directory(id)?;
+                if !reasons.is_empty() {
+                    ContractCheckOutcome::Unverified { reason: reasons.join("; ") }
+                } else if directory {
                     ContractCheckOutcome::Passed
                 } else {
                     ContractCheckOutcome::RejectedAsExpected
@@ -73,37 +77,19 @@ impl<'a> FileSystemContractSuite<'a> {
             ContractCheckId::TempAtomic | ContractCheckId::TempRepeatedLifecycle => {
                 let mut unverified_reasons = Vec::new();
                 if file {
-                    self.execute_temp_file(id)?;
-                    if let Some(reason) = self
-                        .context
-                        .report()
-                        .checks()
-                        .iter()
-                        .rev()
-                        .find(|check| check.id() == id)
-                        .and_then(|check| match check.outcome() {
-                            ContractCheckOutcome::Unverified { reason } => Some(reason.clone()),
-                            _ => None,
-                        })
-                    {
-                        unverified_reasons.push(reason);
-                    }
+                    unverified_reasons.extend(self.execute_temp_file(id)?);
                 }
                 if directory {
-                    self.execute_temp_directory(id)?;
-                    if let Some(reason) = self
-                        .context
-                        .report()
-                        .checks()
-                        .iter()
-                        .rev()
-                        .find(|check| check.id() == id)
-                        .and_then(|check| match check.outcome() {
-                            ContractCheckOutcome::Unverified { reason } => Some(reason.clone()),
-                            _ => None,
-                        })
-                    {
-                        unverified_reasons.push(reason);
+                    match self.execute_temp_directory(id) {
+                        Ok(reasons) => unverified_reasons.extend(reasons),
+                        Err(error) if unverified_reasons.is_empty() => return Err(error),
+                        Err(error) => {
+                            return Err(crate::ContractFailure::with_source(
+                                format!("{}; {}", unverified_reasons.join("; "), error.message()),
+                                error,
+                            )
+                            .at(id));
+                        }
                     }
                 }
                 if !unverified_reasons.is_empty() {
@@ -124,19 +110,6 @@ impl<'a> FileSystemContractSuite<'a> {
                 return Err(crate::ContractFailure::message_only("selected entry is not temporary lifecycle").at(id));
             }
         };
-        let outcome = self
-            .context
-            .report()
-            .checks()
-            .iter()
-            .find(|check| check.id() == id)
-            .and_then(|check| match check.outcome() {
-                ContractCheckOutcome::Unverified { reason } => {
-                    Some(ContractCheckOutcome::Unverified { reason: reason.clone() })
-                }
-                _ => None,
-            })
-            .unwrap_or(outcome);
         self.context.record_check(
             id,
             crate::internal::check_catalog::specification(id).capability,

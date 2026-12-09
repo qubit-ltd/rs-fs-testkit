@@ -44,6 +44,76 @@ fn test_sync_directory_creation_rejection_contract() {
     }
 }
 
+struct CollapsedRecursivePathFixture {
+    inner: MemoryFixture,
+}
+
+impl FileSystemFixture for CollapsedRecursivePathFixture {
+    fn file_system(&self) -> &FileSystem {
+        self.inner.file_system()
+    }
+
+    fn path(&self, relative: &str) -> FixtureResult<Path> {
+        if relative.ends_with("/child") {
+            self.inner.path(relative.trim_end_matches("/child"))
+        } else {
+            self.inner.path(relative)
+        }
+    }
+
+    fn teardown(&self) -> FixtureResult<()> {
+        self.inner.teardown()
+    }
+}
+
+#[test]
+fn test_sync_recursive_directory_rejects_collapsed_fixture_mapping_before_provider_use() {
+    let fixture = CollapsedRecursivePathFixture { inner: MemoryFixture::new() };
+    let mut suite = FileSystemContractSuite::new(&fixture);
+    let run = suite.run_check(ContractCheckId::DirectoryRecursive);
+
+    assert!(!run.requirements_satisfied());
+    assert_eq!(run.failures().len(), 1);
+    assert!(run.failures()[0].message().contains("direct parent and child"));
+    assert!(fixture.inner.is_empty(), "invalid mapping must not register cleanup paths");
+}
+
+struct UnrelatedRecursivePathFixture {
+    inner: MemoryFixture,
+}
+
+impl FileSystemFixture for UnrelatedRecursivePathFixture {
+    fn file_system(&self) -> &FileSystem {
+        self.inner.file_system()
+    }
+
+    fn path(&self, relative: &str) -> FixtureResult<Path> {
+        if relative.ends_with("/child") {
+            self.inner.path("unrelated-child")
+        } else {
+            self.inner.path(relative)
+        }
+    }
+
+    fn teardown(&self) -> FixtureResult<()> {
+        self.inner.teardown()
+    }
+}
+
+#[test]
+fn test_sync_recursive_directory_rejects_unrelated_fixture_mapping_before_provider_use() {
+    let fixture = UnrelatedRecursivePathFixture {
+        inner: MemoryFixture::with_fault(MemoryFault::CreateDirectoryFails),
+    };
+    let mut suite = FileSystemContractSuite::new(&fixture);
+    let run = suite.run_check(ContractCheckId::DirectoryRecursive);
+
+    assert_eq!(run.failures().len(), 1);
+    assert!(run.failures()[0].message().contains("direct parent and child"));
+    assert!(run.cleanup().completed());
+    assert!(fixture.inner.is_empty(), "premise rejection must precede cleanup registration");
+}
+
 /// The contract rejects a facade contract violation, wrong error kind, and a
 /// nominal rejection that removes the existing target.
 #[test]
@@ -176,6 +246,80 @@ mod asynchronous {
     use super::common::AsyncMemoryFault;
     use super::common::AsyncMemoryFixture;
     use super::common::async_memory_file_system::run_controlled;
+
+    struct CollapsedRecursivePathFixture {
+        inner: AsyncMemoryFixture,
+    }
+
+    impl AsyncFileSystemFixture for CollapsedRecursivePathFixture {
+        fn file_system(&self) -> &AsyncFileSystem {
+            self.inner.file_system()
+        }
+
+        fn path(&self, relative: &str) -> FixtureResult<Path> {
+            if relative.ends_with("/child") {
+                self.inner.path(relative.trim_end_matches("/child"))
+            } else {
+                self.inner.path(relative)
+            }
+        }
+
+        fn teardown(&self) -> FixtureFuture<'_, ()> {
+            self.inner.teardown()
+        }
+    }
+
+    #[test]
+    fn test_async_recursive_directory_rejects_collapsed_fixture_mapping_before_provider_use() {
+        run_controlled(async {
+            let fixture = CollapsedRecursivePathFixture { inner: AsyncMemoryFixture::new() };
+            let mut suite = AsyncFileSystemContractSuite::new(&fixture);
+            let run = suite.run_check(ContractCheckId::DirectoryRecursive).await;
+
+            assert!(!run.requirements_satisfied());
+            assert_eq!(run.failures().len(), 1);
+            assert!(run.failures()[0].message().contains("direct parent and child"));
+            assert!(fixture.inner.is_empty(), "invalid mapping must not register cleanup paths");
+        });
+    }
+
+    struct UnrelatedRecursivePathFixture {
+        inner: AsyncMemoryFixture,
+    }
+
+    impl AsyncFileSystemFixture for UnrelatedRecursivePathFixture {
+        fn file_system(&self) -> &AsyncFileSystem {
+            self.inner.file_system()
+        }
+
+        fn path(&self, relative: &str) -> FixtureResult<Path> {
+            if relative.ends_with("/child") {
+                self.inner.path("unrelated-child")
+            } else {
+                self.inner.path(relative)
+            }
+        }
+
+        fn teardown(&self) -> FixtureFuture<'_, ()> {
+            self.inner.teardown()
+        }
+    }
+
+    #[test]
+    fn test_async_recursive_directory_rejects_unrelated_fixture_mapping_before_provider_use() {
+        run_controlled(async {
+            let fixture = UnrelatedRecursivePathFixture {
+                inner: AsyncMemoryFixture::with_fault(AsyncMemoryFault::CreateDirectoryFails),
+            };
+            let mut suite = AsyncFileSystemContractSuite::new(&fixture);
+            let run = suite.run_check(ContractCheckId::DirectoryRecursive).await;
+
+            assert_eq!(run.failures().len(), 1);
+            assert!(run.failures()[0].message().contains("direct parent and child"));
+            assert!(run.cleanup().completed());
+            assert!(fixture.inner.is_empty(), "premise rejection must precede cleanup registration");
+        });
+    }
 
     struct AsyncObservationFixture {
         inner: AsyncMemoryFixture,
