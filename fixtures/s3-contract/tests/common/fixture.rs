@@ -286,11 +286,16 @@ impl AsyncFileSystemFixture for Fixture {
                     Ok(()) | Err(object_store::Error::NotFound { .. }) => {
                         self.owned.lock().expect("owned key lock").remove(&key);
                     }
-                    Err(error) => failures.push(CleanupFailure {
-                        operation: "delete".into(),
-                        key: key.to_string(),
-                        source: Some(error),
-                    }),
+                    Err(error) => {
+                        // A failed delete may have reached the store. Retrying
+                        // by key could remove a replacement created afterward.
+                        self.owned.lock().expect("owned key lock").remove(&key);
+                        failures.push(CleanupFailure {
+                            operation: "delete".into(),
+                            key: key.to_string(),
+                            source: Some(error),
+                        });
+                    }
                 }
             }
             if failures.is_empty() {
@@ -425,7 +430,20 @@ impl fmt::Display for CleanupFailure {
 }
 
 #[derive(Debug)]
-struct CleanupFailures(Vec<CleanupFailure>);
+/// Aggregates cleanup failures while retaining each original SDK error.
+pub struct CleanupFailures(Vec<CleanupFailure>);
+
+impl CleanupFailures {
+    /// Returns every original SDK error that caused a cleanup failure.
+    pub fn sources(&self) -> impl Iterator<Item = &(dyn Error + 'static)> {
+        self.0.iter().filter_map(|failure| {
+            failure
+                .source
+                .as_ref()
+                .map(|error| error as &(dyn Error + 'static))
+        })
+    }
+}
 
 impl fmt::Display for CleanupFailures {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -441,12 +459,7 @@ impl fmt::Display for CleanupFailures {
 
 impl Error for CleanupFailures {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
-        self.0.iter().find_map(|failure| {
-            failure
-                .source
-                .as_ref()
-                .map(|error| error as &(dyn Error + 'static))
-        })
+        self.sources().next()
     }
 }
 

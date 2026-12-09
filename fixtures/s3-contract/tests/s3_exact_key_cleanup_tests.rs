@@ -277,7 +277,7 @@ async fn test_cleanup_retry_does_not_reclaim_a_key_recreated_after_success() {
 }
 
 #[tokio::test]
-async fn test_real_fixture_teardown_retries_only_failed_owned_key() {
+async fn test_failed_delete_does_not_delete_same_key_replacement() {
     use qubit_fs::write::WriteDisposition;
     use qubit_fs::write::WriteOptions;
     use qubit_fs_testkit::AsyncFileSystemFixture;
@@ -320,20 +320,16 @@ async fn test_real_fixture_teardown_retries_only_failed_owned_key() {
 
     fixture
         .store
-        .put_opts(
-            &cleaned,
-            Bytes::from_static(b"replacement").into(),
-            object_store::PutOptions {
-                mode: object_store::PutMode::Create,
-                ..Default::default()
-            },
-        )
+        .put(&retry, Bytes::from_static(b"replacement").into())
         .await
         .unwrap();
-    fixture.teardown().await.expect("retry succeeds");
+    fixture
+        .teardown()
+        .await
+        .expect("ambiguous key is not retried");
 
     let attempts = fixture.delete_attempts();
-    assert_eq!(attempts.len(), 3);
+    assert_eq!(attempts.len(), 2);
     assert_eq!(
         attempts[..2]
             .iter()
@@ -341,13 +337,12 @@ async fn test_real_fixture_teardown_retries_only_failed_owned_key() {
             .collect::<std::collections::HashSet<_>>(),
         std::collections::HashSet::from([cleaned.clone(), retry.clone()])
     );
-    assert_eq!(attempts[2], retry, "only the failed key is retried");
     assert_eq!(attempts.iter().filter(|key| **key == cleaned).count(), 1);
-    assert_eq!(attempts.iter().filter(|key| **key == retry).count(), 2);
+    assert_eq!(attempts.iter().filter(|key| **key == retry).count(), 1);
     assert_eq!(
         fixture
             .store
-            .get(&cleaned)
+            .get(&retry)
             .await
             .unwrap()
             .bytes()
@@ -356,7 +351,7 @@ async fn test_real_fixture_teardown_retries_only_failed_owned_key() {
             .as_ref(),
         b"replacement"
     );
-    assert!(!exists(&fixture.store, &retry).await);
+    assert!(!exists(&fixture.store, &cleaned).await);
 }
 
 #[tokio::test]
@@ -367,8 +362,9 @@ async fn test_fixture_teardown_aggregates_pending_create_and_delete_failures() {
 
     let fixture = common::Fixture::memory("aggregate-cleanup");
     let failed = Path::from("aggregate-cleanup/fail");
+    let failed_again = Path::from("aggregate-cleanup/fail-again");
     let normal = Path::from("aggregate-cleanup/normal");
-    for name in ["fail", "normal"] {
+    for name in ["fail", "fail-again", "normal"] {
         let mut write = fixture
             .filesystem
             .begin_write_all(
@@ -383,6 +379,7 @@ async fn test_fixture_teardown_aggregates_pending_create_and_delete_failures() {
         .control
         .begin_create("aggregate-cleanup/unresolved".into());
     fixture.fail_delete_once(failed.clone());
+    fixture.fail_delete_once(failed_again.clone());
 
     let error = fixture
         .teardown()
@@ -397,14 +394,29 @@ async fn test_fixture_teardown_aggregates_pending_create_and_delete_failures() {
     assert!(
         error
             .to_string()
+            .contains("delete aggregate-cleanup/fail-again")
+    );
+    assert!(
+        error
+            .to_string()
             .contains("injected exact-key delete failure")
     );
-    assert!(std::error::Error::source(&error).is_some());
+    let aggregate = std::error::Error::source(&error)
+        .and_then(|source| source.downcast_ref::<common::fixture::CleanupFailures>())
+        .expect("cleanup aggregate source type");
+    let sources = aggregate.sources().collect::<Vec<_>>();
+    assert_eq!(sources.len(), 2, "both SDK errors remain inspectable");
+    assert!(sources.iter().all(|source| {
+        source
+            .to_string()
+            .contains("injected exact-key delete failure")
+    }));
     assert!(exists(&fixture.store, &failed).await);
+    assert!(exists(&fixture.store, &failed_again).await);
     assert!(!exists(&fixture.store, &normal).await);
     assert_eq!(
         fixture.delete_attempts().len(),
-        2,
+        3,
         "normal owned key is still attempted"
     );
 
@@ -412,5 +424,12 @@ async fn test_fixture_teardown_aggregates_pending_create_and_delete_failures() {
     fixture
         .teardown()
         .await
-        .expect("remaining owned key is retried");
+        .expect("unresolved create is no longer pending");
+    assert_eq!(
+        fixture.delete_attempts().len(),
+        3,
+        "ambiguous delete keys are not retried"
+    );
+    assert!(exists(&fixture.store, &failed).await);
+    assert!(exists(&fixture.store, &failed_again).await);
 }
