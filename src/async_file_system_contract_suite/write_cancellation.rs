@@ -30,6 +30,7 @@ use crate::ContractCheckOutcome;
 use crate::ContractFailure;
 use crate::FixtureSupport;
 use crate::WriteCancellationProbe;
+use crate::internal::async_operation_recovery_guard::AsyncOperationRecoveryGuard;
 use crate::internal::async_writer_recovery_guard::AsyncWriterRecoveryGuard;
 use crate::internal::probe_disarm_guard::ProbeDisarmGuard;
 use crate::internal::verify_condition;
@@ -113,12 +114,12 @@ impl AsyncFileSystemContractSuite<'_> {
         };
         // The observation can suspend too: own the disarm obligation before it.
         // Later locals drop first, so execution always stops before disarming.
-        let mut guard = self.context.probe_disarm_guard(|| probe.disarm());
+        let mut probe_guard = self.context.probe_disarm_guard(|| probe.disarm());
         let before = probe.observe_target().await.map_err(|error| {
             ContractFailure::with_source("write cancellation initial observation failed", error).at(id)
         })?;
         if before.is_none() {
-            guard.record_created(path.clone());
+            probe_guard.record_created(path.clone());
         }
         let mut operation = self
             .fixture
@@ -137,8 +138,15 @@ impl AsyncFileSystemContractSuite<'_> {
             id,
             "unpolled execution changed state",
         )?;
+        let mut operation_guard = AsyncOperationRecoveryGuard::new(
+            operation,
+            probe_guard,
+            id,
+            AsyncWriteAllOperation::has_recovery,
+            "write cancellation execution was interrupted; operation retained",
+        );
         let mut execution_failure = None;
-        let mut execution = Box::pin(operation.execute());
+        let mut execution = Box::pin(operation_guard.operation_mut().execute());
         let reached = poll_fn(|context| match execution.as_mut().poll(context) {
             Poll::Pending => probe.poll_reached(context).map(|result| {
                 result.map_err(|error| {
@@ -159,8 +167,7 @@ impl AsyncFileSystemContractSuite<'_> {
         })
         .await;
         drop(execution);
-        let disarmed = guard.disarm();
-        drop(guard);
+        let (mut operation, disarmed) = operation_guard.finish();
         if let Some(error) = execution_failure {
             return Err(ContractFailure::with_owned_source(
                 "write failed before requested stage acknowledgement",

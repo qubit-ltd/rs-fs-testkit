@@ -102,6 +102,11 @@ impl<'a> ProbeDisarmGuard<'a> {
         }
     }
 
+    /// Retains an interruption diagnostic before this guard releases its gate.
+    pub(crate) fn record_failure(&mut self, failure: ContractFailure) {
+        self.failures.push(failure);
+    }
+
     /// Disarms once, recording the original error or panic without unwinding.
     ///
     /// # Returns

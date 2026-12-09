@@ -45,15 +45,15 @@ impl WriteCancellationProbe for AsyncMemoryWriteCancellationProbe {
         }
         &self.case
     }
-    fn poll_reached(&self, _: &mut Context<'_>) -> Poll<FixtureResult<()>> {
+    fn poll_reached(&self, context: &mut Context<'_>) -> Poll<FixtureResult<()>> {
         if self.fault == Some(ProbeFault::NeverAcknowledges) {
-            let _ = self.gate.lock().expect("write gate lock").poll_reached();
+            let _ = self.gate.lock().expect("write gate lock").poll_reached(context);
             return Poll::Pending;
         }
         if self.fault == Some(ProbeFault::Acknowledge) {
             return Poll::Ready(Err(FixtureError::new("injected write acknowledgement failure")));
         }
-        self.gate.lock().expect("write gate lock").poll_reached()
+        self.gate.lock().expect("write gate lock").poll_reached(context)
     }
     fn accepted_bytes(&self) -> FixtureResult<u64> {
         if self.fault == Some(ProbeFault::AcceptedBytes) {
