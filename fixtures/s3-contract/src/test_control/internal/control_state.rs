@@ -6,9 +6,11 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
+use std::collections::HashMap;
 use std::collections::HashSet;
 use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
+use std::sync::atomic::AtomicU64;
 use std::sync::atomic::AtomicUsize;
 
 use super::gate::Gate;
@@ -27,7 +29,9 @@ pub(in crate::test_control) struct ControlState {
     /// Exact keys whose PUT was confirmed successful by the SDK.
     pub(in crate::test_control) created_keys: Mutex<HashSet<String>>,
     /// Create requests that were dispatched but not confirmed or rejected.
-    pub(in crate::test_control) pending_create_keys: Mutex<HashSet<String>>,
+    pub(in crate::test_control) pending_creates: Mutex<HashMap<u64, String>>,
+    /// Next create request identity.
+    pub(in crate::test_control) next_create_id: AtomicU64,
     /// Whether the next abort should fail.
     pub(in crate::test_control) fail_abort: AtomicBool,
 }

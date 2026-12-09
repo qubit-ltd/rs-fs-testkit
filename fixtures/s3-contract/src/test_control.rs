@@ -87,13 +87,19 @@ impl TestControl {
             .collect()
     }
 
-    /// Returns create requests whose outcome did not establish ownership.
+    /// Returns keys for create requests whose outcome did not establish
+    /// ownership.
+    ///
+    /// Every actual create has its own request identity. Confirming or
+    /// rejecting one request updates only that identity, even when several
+    /// requests target the same key. Canceled requests remain pending because
+    /// cancellation does not establish whether the store accepted the PUT.
     pub fn pending_create_keys(&self) -> Vec<String> {
         self.0
-            .pending_create_keys
+            .pending_creates
             .lock()
             .expect("pending create ledger")
-            .iter()
+            .values()
             .cloned()
             .collect()
     }
@@ -198,45 +204,56 @@ impl TestControl {
         self.0.puts.fetch_add(1, Ordering::SeqCst);
     }
 
-    /// Records a key only after the SDK confirms the PUT result.
+    /// Starts one independently tracked create request.
     ///
     /// # Parameters
     ///
-    /// - `key`: Exact object key confirmed as created by the SDK.
-    pub fn begin_create(&self, key: String) {
+    /// - `key`: Exact object key sent by the create request.
+    ///
+    /// # Returns
+    ///
+    /// The identity required by [`Self::record_created`] or
+    /// [`Self::reject_create`] to settle this request. Leave canceled requests
+    /// pending for teardown to report.
+    pub fn begin_create(&self, key: String) -> u64 {
+        let request_id = self.0.next_create_id.fetch_add(1, Ordering::SeqCst);
         self.0
-            .pending_create_keys
+            .pending_creates
             .lock()
             .expect("pending create ledger")
-            .insert(key);
+            .insert(request_id, key);
+        request_id
     }
 
-    /// Moves a confirmed key from the pending ledger into the owned-key ledger.
+    /// Moves this confirmed request's exact key into the owned-key ledger.
     ///
     /// # Parameters
     ///
-    /// - `key`: Exact object key whose creation the SDK confirmed.
-    pub fn record_created(&self, key: String) {
-        self.0
-            .pending_create_keys
+    /// - `request_id`: Identity returned by `begin_create`.
+    pub fn record_created(&self, request_id: u64) {
+        if let Some(key) = self
+            .0
+            .pending_creates
             .lock()
             .expect("pending create ledger")
-            .remove(&key);
-        self.0.created_keys.lock().expect("created key ledger").insert(key);
+            .remove(&request_id)
+        {
+            self.0.created_keys.lock().expect("created key ledger").insert(key);
+        }
     }
 
-    /// Removes a key from the pending ledger after the create request was
+    /// Removes this request from the pending ledger after it was explicitly
     /// rejected.
     ///
     /// # Parameters
     ///
-    /// - `key`: Exact object key whose create request was rejected.
-    pub fn reject_create(&self, key: &str) {
+    /// - `request_id`: Identity returned by `begin_create`.
+    pub fn reject_create(&self, request_id: u64) {
         self.0
-            .pending_create_keys
+            .pending_creates
             .lock()
             .expect("pending create ledger")
-            .remove(key);
+            .remove(&request_id);
     }
 
     /// Records one abort attempt and consumes a configured one-shot failure.

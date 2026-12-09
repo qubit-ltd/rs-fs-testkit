@@ -8,6 +8,8 @@
 //! Independent SDK-backed preparation, observation, and cleanup for S3 tests.
 
 use std::collections::HashSet;
+use std::error::Error;
+use std::fmt;
 use std::sync::Arc;
 use std::sync::Mutex;
 
@@ -45,6 +47,8 @@ pub struct Fixture {
     pub control: TestControl,
     candidates: Mutex<HashSet<ObjectPath>>,
     owned: Mutex<HashSet<ObjectPath>>,
+    fail_deletes_once: Mutex<HashSet<ObjectPath>>,
+    delete_attempts: Mutex<Vec<ObjectPath>>,
 }
 
 impl Fixture {
@@ -77,7 +81,27 @@ impl Fixture {
             control,
             candidates: Mutex::new(HashSet::new()),
             owned: Mutex::new(HashSet::new()),
+            fail_deletes_once: Mutex::new(HashSet::new()),
+            delete_attempts: Mutex::new(Vec::new()),
         }
+    }
+
+    /// Injects a one-shot deletion failure for an exact key.
+    #[allow(dead_code, reason = "used by the exact-key teardown regression binary")]
+    pub fn fail_delete_once(&self, key: ObjectPath) {
+        self.fail_deletes_once
+            .lock()
+            .expect("delete failure lock")
+            .insert(key);
+    }
+
+    /// Returns exact keys passed to the fixture's deletion operation.
+    #[allow(dead_code, reason = "used by the exact-key teardown regression binary")]
+    pub fn delete_attempts(&self) -> Vec<ObjectPath> {
+        self.delete_attempts
+            .lock()
+            .expect("delete attempts lock")
+            .clone()
     }
 
     /// Maps an already valid logical key to its isolated SDK identity.
@@ -108,7 +132,7 @@ impl AsyncFileSystemFixture for Fixture {
         Box::pin(async move {
             let path = self.path(relative)?;
             let key = self.object_path(&path)?;
-            self.control.begin_create(key.to_string());
+            let request_id = self.control.begin_create(key.to_string());
             match self
                 .store
                 .put_opts(
@@ -121,9 +145,9 @@ impl AsyncFileSystemFixture for Fixture {
                 )
                 .await
             {
-                Ok(_) => self.control.record_created(key.to_string()),
+                Ok(_) => self.control.record_created(request_id),
                 Err(error @ (object_store::Error::AlreadyExists { .. } | object_store::Error::Precondition { .. })) => {
-                    self.control.reject_create(key.as_ref());
+                    self.control.reject_create(request_id);
                     return Err(FixtureError::with_source("independent seed failed", error));
                 }
                 Err(error) => {
@@ -225,27 +249,62 @@ impl AsyncFileSystemFixture for Fixture {
                 );
             }
             let owned: Vec<_> = self.owned.lock().expect("owned key lock").iter().cloned().collect();
-            let mut first_error = None;
+            let mut failures = Vec::new();
             let unresolved_creates = self.control.pending_create_keys();
-            if !unresolved_creates.is_empty() {
-                first_error = Some(FixtureError::new(format!(
-                    "unconfirmed create ownership; retained exact keys: {}",
-                    unresolved_creates.join(", ")
-                )));
+            let unresolved_set = unresolved_creates.iter().cloned().collect::<HashSet<_>>();
+            for key in unresolved_creates {
+                failures.push(CleanupFailure {
+                    operation: "resolve create ownership".into(),
+                    key,
+                    source: None,
+                });
             }
             for key in owned {
-                match self.store.delete(&key).await {
+                if unresolved_set.contains(key.as_ref()) {
+                    continue;
+                }
+                self.delete_attempts
+                    .lock()
+                    .expect("delete attempts lock")
+                    .push(key.clone());
+                let injected = self
+                    .fail_deletes_once
+                    .lock()
+                    .expect("delete failure lock")
+                    .remove(&key);
+                let result = if injected {
+                    Err(object_store::Error::Generic {
+                        store: "fixture",
+                        source: Box::new(std::io::Error::other(
+                            "injected exact-key delete failure",
+                        )),
+                    })
+                } else {
+                    self.store.delete(&key).await
+                };
+                match result {
                     Ok(()) | Err(object_store::Error::NotFound { .. }) => {
                         self.owned.lock().expect("owned key lock").remove(&key);
                     }
-                    Err(error) => {
-                        first_error.get_or_insert_with(|| FixtureError::with_source("exact-key cleanup failed", error));
-                    }
+                    Err(error) => failures.push(CleanupFailure {
+                        operation: "delete".into(),
+                        key: key.to_string(),
+                        source: Some(error),
+                    }),
                 }
             }
-            match first_error {
-                Some(error) => Err(error),
-                None => Ok(()),
+            if failures.is_empty() {
+                Ok(())
+            } else {
+                let summary = failures
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                Err(FixtureError::with_source(
+                    summary,
+                    CleanupFailures(failures),
+                ))
             }
         })
     }
@@ -340,6 +399,53 @@ impl AsyncFileSystemFixture for Fixture {
                 control: self.control.clone(),
             });
             Ok(FixtureSupport::Supported(probe))
+        })
+    }
+}
+
+#[derive(Debug)]
+struct CleanupFailure {
+    operation: String,
+    key: String,
+    source: Option<object_store::Error>,
+}
+
+impl fmt::Display for CleanupFailure {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.source {
+            Some(source) => write!(formatter, "{} {}: {source}", self.operation, self.key),
+            None => write!(
+                formatter,
+                "{} {}: ownership unconfirmed; retained",
+                self.operation,
+                self.key
+            ),
+        }
+    }
+}
+
+#[derive(Debug)]
+struct CleanupFailures(Vec<CleanupFailure>);
+
+impl fmt::Display for CleanupFailures {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (index, failure) in self.0.iter().enumerate() {
+            if index > 0 {
+                formatter.write_str("; ")?;
+            }
+            failure.fmt(formatter)?;
+        }
+        Ok(())
+    }
+}
+
+impl Error for CleanupFailures {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        self.0.iter().find_map(|failure| {
+            failure
+                .source
+                .as_ref()
+                .map(|error| error as &(dyn Error + 'static))
         })
     }
 }

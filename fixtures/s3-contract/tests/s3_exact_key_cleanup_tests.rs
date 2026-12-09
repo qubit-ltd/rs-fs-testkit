@@ -275,3 +275,142 @@ async fn test_cleanup_retry_does_not_reclaim_a_key_recreated_after_success() {
         "the unresolved key must be retried"
     );
 }
+
+#[tokio::test]
+async fn test_real_fixture_teardown_retries_only_failed_owned_key() {
+    use qubit_fs::write::WriteDisposition;
+    use qubit_fs::write::WriteOptions;
+    use qubit_fs_testkit::AsyncFileSystemFixture;
+
+    let fixture = common::Fixture::memory("teardown-retry");
+    let cleaned = Path::from("teardown-retry/cleaned");
+    let retry = Path::from("teardown-retry/retry");
+    for name in ["cleaned", "retry"] {
+        let mut write = fixture
+            .filesystem
+            .begin_write_all(
+                qubit_fs::Path::parse_literal(name).unwrap(),
+                b"owned".to_vec(),
+                WriteOptions::default().with_disposition(WriteDisposition::CreateNew),
+            )
+            .unwrap();
+        write.execute().await.unwrap();
+    }
+    fixture.fail_delete_once(retry.clone());
+
+    let first = fixture
+        .teardown()
+        .await
+        .expect_err("injected deletion must be reported");
+    assert!(first.to_string().contains("delete teardown-retry/retry"));
+    assert!(
+        first
+            .to_string()
+            .contains("injected exact-key delete failure")
+    );
+    let source = std::error::Error::source(&first).expect("aggregate cleanup source");
+    let sdk_source = std::error::Error::source(source).expect("original SDK error source");
+    assert!(
+        sdk_source
+            .to_string()
+            .contains("injected exact-key delete failure")
+    );
+    assert!(!exists(&fixture.store, &cleaned).await);
+    assert!(exists(&fixture.store, &retry).await);
+
+    fixture
+        .store
+        .put_opts(
+            &cleaned,
+            Bytes::from_static(b"replacement").into(),
+            object_store::PutOptions {
+                mode: object_store::PutMode::Create,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    fixture.teardown().await.expect("retry succeeds");
+
+    let attempts = fixture.delete_attempts();
+    assert_eq!(attempts.len(), 3);
+    assert_eq!(
+        attempts[..2]
+            .iter()
+            .cloned()
+            .collect::<std::collections::HashSet<_>>(),
+        std::collections::HashSet::from([cleaned.clone(), retry.clone()])
+    );
+    assert_eq!(attempts[2], retry, "only the failed key is retried");
+    assert_eq!(attempts.iter().filter(|key| **key == cleaned).count(), 1);
+    assert_eq!(attempts.iter().filter(|key| **key == retry).count(), 2);
+    assert_eq!(
+        fixture
+            .store
+            .get(&cleaned)
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap()
+            .as_ref(),
+        b"replacement"
+    );
+    assert!(!exists(&fixture.store, &retry).await);
+}
+
+#[tokio::test]
+async fn test_fixture_teardown_aggregates_pending_create_and_delete_failures() {
+    use qubit_fs::write::WriteDisposition;
+    use qubit_fs::write::WriteOptions;
+    use qubit_fs_testkit::AsyncFileSystemFixture;
+
+    let fixture = common::Fixture::memory("aggregate-cleanup");
+    let failed = Path::from("aggregate-cleanup/fail");
+    let normal = Path::from("aggregate-cleanup/normal");
+    for name in ["fail", "normal"] {
+        let mut write = fixture
+            .filesystem
+            .begin_write_all(
+                qubit_fs::Path::parse_literal(name).unwrap(),
+                b"owned".to_vec(),
+                WriteOptions::default().with_disposition(WriteDisposition::CreateNew),
+            )
+            .unwrap();
+        write.execute().await.unwrap();
+    }
+    let request_id = fixture
+        .control
+        .begin_create("aggregate-cleanup/unresolved".into());
+    fixture.fail_delete_once(failed.clone());
+
+    let error = fixture
+        .teardown()
+        .await
+        .expect_err("both cleanup failures must be reported");
+    assert!(
+        error
+            .to_string()
+            .contains("resolve create ownership aggregate-cleanup/unresolved")
+    );
+    assert!(error.to_string().contains("delete aggregate-cleanup/fail"));
+    assert!(
+        error
+            .to_string()
+            .contains("injected exact-key delete failure")
+    );
+    assert!(std::error::Error::source(&error).is_some());
+    assert!(exists(&fixture.store, &failed).await);
+    assert!(!exists(&fixture.store, &normal).await);
+    assert_eq!(
+        fixture.delete_attempts().len(),
+        2,
+        "normal owned key is still attempted"
+    );
+
+    fixture.control.reject_create(request_id);
+    fixture
+        .teardown()
+        .await
+        .expect("remaining owned key is retried");
+}

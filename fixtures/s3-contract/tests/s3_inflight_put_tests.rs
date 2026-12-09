@@ -10,6 +10,7 @@
 use std::sync::Arc;
 
 use object_store::ObjectStore;
+use object_store::ObjectStoreExt;
 use qubit_fs::Path;
 use qubit_fs::write::AsyncWriterRecovery;
 use qubit_fs::write::WriteAbortOutcome;
@@ -18,7 +19,9 @@ use qubit_fs::write::WriteFailureState;
 use qubit_fs::write::WriteOptions;
 use qubit_fs_s3_contract::S3ContractConfig;
 use qubit_fs_s3_contract::TestControl;
+use qubit_fs_s3_contract::TestStage;
 use qubit_fs_s3_contract::open_with_control;
+use qubit_fs_testkit::AsyncFileSystemFixture;
 mod common;
 use tokio::io::AsyncReadExt;
 use tokio::io::AsyncWriteExt;
@@ -124,6 +127,65 @@ async fn test_cancelled_inflight_put_remains_indeterminate_during_abort() {
     )
     .await
     .expect("inflight PUT completed and server was joined");
+}
+
+#[tokio::test]
+async fn test_rejected_same_key_create_does_not_settle_prior_confirmed_request() {
+    use qubit_fs::write::WriteDisposition;
+    use qubit_fs::write::WriteOptions;
+
+    let fixture = common::Fixture::memory("request-identity");
+    let key = object_store::path::Path::from("request-identity/key");
+    fixture.control.arm(TestStage::AfterPutBeforeResult);
+    let mut first = fixture
+        .filesystem
+        .begin_write_all(
+            Path::parse_literal("key").unwrap(),
+            b"first".to_vec(),
+            WriteOptions::default().with_disposition(WriteDisposition::CreateNew),
+        )
+        .unwrap();
+    let mut first_execution = Box::pin(first.execute());
+    tokio::select! {
+        result = &mut first_execution => panic!("first request should wait after SDK confirmation: {result:?}"),
+        () = std::future::poll_fn(|cx| fixture.control.poll_reached(cx)) => {},
+    }
+    drop(first_execution);
+    assert_eq!(fixture.control.created_keys(), vec![key.to_string()]);
+    assert_eq!(
+        fixture
+            .store
+            .get(&key)
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap()
+            .as_ref(),
+        b"first",
+        "independent SDK read confirms the first request's stored content"
+    );
+
+    let mut second = fixture
+        .filesystem
+        .begin_write_all(
+            Path::parse_literal("key").unwrap(),
+            b"second".to_vec(),
+            WriteOptions::default().with_disposition(WriteDisposition::CreateNew),
+        )
+        .unwrap();
+    let _failure = second
+        .execute()
+        .await
+        .expect_err("same-key create must be explicitly rejected");
+    assert!(fixture.control.pending_create_keys().is_empty());
+    assert_eq!(fixture.control.created_keys(), vec![key.to_string()]);
+
+    fixture
+        .teardown()
+        .await
+        .expect("confirmed first request is owned and cleanable");
+    assert!(fixture.store.head(&key).await.is_err());
 }
 
 #[tokio::test]

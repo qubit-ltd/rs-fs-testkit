@@ -247,9 +247,7 @@ impl AsyncFileWriteSession for S3WriteSession {
             this.state = State::Indeterminate;
             this.control.record_put();
             let is_create = matches!(this.mode, PutMode::Create);
-            if is_create {
-                this.control.begin_create(this.key.to_string());
-            }
+            let create_request = is_create.then(|| this.control.begin_create(this.key.to_string()));
             let result = this
                 .store
                 .put_opts(
@@ -263,8 +261,8 @@ impl AsyncFileWriteSession for S3WriteSession {
                 .await;
             match result {
                 Ok(_) => {
-                    if is_create {
-                        this.control.record_created(this.key.to_string());
+                    if let Some(request_id) = create_request {
+                        this.control.record_created(request_id);
                     }
                     this.data.clear();
                     this.state = State::Published;
@@ -279,7 +277,9 @@ impl AsyncFileWriteSession for S3WriteSession {
                             ObjectStoreError::AlreadyExists { .. } | ObjectStoreError::Precondition { .. }
                         )
                     {
-                        this.control.reject_create(this.key.as_ref());
+                        if let Some(request_id) = create_request {
+                            this.control.reject_create(request_id);
+                        }
                     }
                     this.state = if matches!(
                         e,
