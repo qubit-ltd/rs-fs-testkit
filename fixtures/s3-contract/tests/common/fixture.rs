@@ -233,9 +233,9 @@ impl AsyncFileSystemFixture for Fixture {
     fn teardown(&self) -> FixtureFuture<'_, ()> {
         Box::pin(async move {
             self.control.release();
+            let (created_keys, pending_create_keys) = self.control.take_create_snapshot();
             self.owned.lock().expect("owned key lock").extend(
-                self.control
-                    .take_created_keys()
+                created_keys
                     .into_iter()
                     .filter_map(|key| ObjectPath::parse(key).ok()),
             );
@@ -256,9 +256,8 @@ impl AsyncFileSystemFixture for Fixture {
             }
             let owned: Vec<_> = self.owned.lock().expect("owned key lock").iter().cloned().collect();
             let mut failures = Vec::new();
-            let unresolved_creates = self.control.pending_create_keys();
-            let unresolved_set = unresolved_creates.iter().cloned().collect::<HashSet<_>>();
-            for key in unresolved_creates {
+            let unresolved_set = pending_create_keys.iter().cloned().collect::<HashSet<_>>();
+            for key in pending_create_keys {
                 failures.push(CleanupFailure {
                     operation: "resolve create ownership".into(),
                     key,

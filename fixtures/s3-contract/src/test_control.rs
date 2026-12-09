@@ -72,9 +72,10 @@ impl TestControl {
     #[must_use]
     pub fn created_keys(&self) -> Vec<String> {
         self.0
-            .created_keys
+            .create_ledger
             .lock()
-            .expect("created key ledger")
+            .expect("create ledger")
+            .created_keys
             .iter()
             .cloned()
             .collect()
@@ -82,9 +83,31 @@ impl TestControl {
 
     /// Takes the exact keys whose create requests were confirmed.
     pub fn take_created_keys(&self) -> Vec<String> {
-        std::mem::take(&mut *self.0.created_keys.lock().expect("created key ledger"))
+        std::mem::take(
+            &mut self
+                .0
+                .create_ledger
+                .lock()
+                .expect("create ledger")
+                .created_keys,
+        )
+        .into_iter()
+        .collect()
+    }
+
+    /// Atomically snapshots confirmed and unresolved create requests for teardown.
+    ///
+    /// # Returns
+    ///
+    /// Confirmed keys followed by keys whose create outcomes remain unresolved.
+    #[doc(hidden)]
+    pub fn take_create_snapshot(&self) -> (Vec<String>, Vec<String>) {
+        let mut ledger = self.0.create_ledger.lock().expect("create ledger");
+        let created = std::mem::take(&mut ledger.created_keys)
             .into_iter()
-            .collect()
+            .collect();
+        let pending = ledger.pending_creates.values().cloned().collect();
+        (created, pending)
     }
 
     /// Returns keys for create requests whose outcome did not establish
@@ -96,9 +119,10 @@ impl TestControl {
     /// cancellation does not establish whether the store accepted the PUT.
     pub fn pending_create_keys(&self) -> Vec<String> {
         self.0
-            .pending_creates
+            .create_ledger
             .lock()
-            .expect("pending create ledger")
+            .expect("create ledger")
+            .pending_creates
             .values()
             .cloned()
             .collect()
@@ -132,7 +156,10 @@ impl TestControl {
     /// * `stage` — operation boundary at which the adapter should pause.
     pub fn arm(&self, stage: TestStage) {
         let mut gate = self.0.gate.lock().expect("test gate lock");
-        assert!(gate.stage.is_none(), "release the previous test gate before rearming");
+        assert!(
+            gate.stage.is_none(),
+            "release the previous test gate before rearming"
+        );
         self.0.accepted.store(0, Ordering::SeqCst);
         gate.stage = Some(stage);
         gate.reached = false;
@@ -218,9 +245,10 @@ impl TestControl {
     pub fn begin_create(&self, key: String) -> u64 {
         let request_id = self.0.next_create_id.fetch_add(1, Ordering::SeqCst);
         self.0
-            .pending_creates
+            .create_ledger
             .lock()
-            .expect("pending create ledger")
+            .expect("create ledger")
+            .pending_creates
             .insert(request_id, key);
         request_id
     }
@@ -231,14 +259,9 @@ impl TestControl {
     ///
     /// - `request_id`: Identity returned by `begin_create`.
     pub fn record_created(&self, request_id: u64) {
-        if let Some(key) = self
-            .0
-            .pending_creates
-            .lock()
-            .expect("pending create ledger")
-            .remove(&request_id)
-        {
-            self.0.created_keys.lock().expect("created key ledger").insert(key);
+        let mut ledger = self.0.create_ledger.lock().expect("create ledger");
+        if let Some(key) = ledger.pending_creates.remove(&request_id) {
+            ledger.created_keys.insert(key);
         }
     }
 
@@ -250,9 +273,10 @@ impl TestControl {
     /// - `request_id`: Identity returned by `begin_create`.
     pub fn reject_create(&self, request_id: u64) {
         self.0
-            .pending_creates
+            .create_ledger
             .lock()
-            .expect("pending create ledger")
+            .expect("create ledger")
+            .pending_creates
             .remove(&request_id);
     }
 
@@ -264,5 +288,41 @@ impl TestControl {
     pub(crate) fn begin_abort(&self) -> bool {
         self.0.aborts.fetch_add(1, Ordering::SeqCst);
         self.0.fail_abort.swap(false, Ordering::SeqCst)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::TestControl;
+
+    #[test]
+    fn test_confirmed_create_is_present_in_teardown_snapshot_during_concurrent_settlement() {
+        let control = TestControl::default();
+        let key = "race/key".to_owned();
+        let request_id = control.begin_create(key.clone());
+        let ledger_guard = control.0.create_ledger.lock().expect("create ledger");
+        let start = std::sync::Arc::new(std::sync::Barrier::new(3));
+        let settling_control = control.clone();
+        let settling_start = std::sync::Arc::clone(&start);
+        let settlement = std::thread::spawn(move || {
+            settling_start.wait();
+            settling_control.record_created(request_id);
+        });
+        let snapshot_control = control.clone();
+        let snapshot_start = std::sync::Arc::clone(&start);
+        let snapshot = std::thread::spawn(move || {
+            snapshot_start.wait();
+            snapshot_control.take_create_snapshot()
+        });
+
+        start.wait();
+        drop(ledger_guard);
+        let (confirmed, unresolved) = snapshot.join().expect("teardown snapshot thread");
+        settlement.join().expect("create settlement thread");
+
+        assert!(
+            confirmed.contains(&key) ^ unresolved.contains(&key),
+            "teardown must observe the confirmed key or its unresolved request"
+        );
     }
 }
