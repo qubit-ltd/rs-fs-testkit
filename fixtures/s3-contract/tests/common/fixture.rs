@@ -48,6 +48,7 @@ pub struct Fixture {
     candidates: Mutex<HashSet<ObjectPath>>,
     owned: Mutex<HashSet<ObjectPath>>,
     fail_deletes_once: Mutex<HashSet<ObjectPath>>,
+    fail_delete_responses_once: Mutex<HashSet<ObjectPath>>,
     delete_attempts: Mutex<Vec<ObjectPath>>,
 }
 
@@ -82,6 +83,7 @@ impl Fixture {
             candidates: Mutex::new(HashSet::new()),
             owned: Mutex::new(HashSet::new()),
             fail_deletes_once: Mutex::new(HashSet::new()),
+            fail_delete_responses_once: Mutex::new(HashSet::new()),
             delete_attempts: Mutex::new(Vec::new()),
         }
     }
@@ -92,6 +94,15 @@ impl Fixture {
         self.fail_deletes_once
             .lock()
             .expect("delete failure lock")
+            .insert(key);
+    }
+
+    /// Injects an ambiguous response failure after the SDK deletes an exact key.
+    #[allow(dead_code, reason = "used by the exact-key teardown regression binary")]
+    pub fn fail_delete_response_once(&self, key: ObjectPath) {
+        self.fail_delete_responses_once
+            .lock()
+            .expect("delete response failure lock")
             .insert(key);
     }
 
@@ -267,29 +278,44 @@ impl AsyncFileSystemFixture for Fixture {
                     .lock()
                     .expect("delete attempts lock")
                     .push(key.clone());
-                let injected = self
+                let failed_before_sdk = self
                     .fail_deletes_once
                     .lock()
                     .expect("delete failure lock")
                     .remove(&key);
-                let result = if injected {
+                let failed_after_sdk = self
+                    .fail_delete_responses_once
+                    .lock()
+                    .expect("delete response failure lock")
+                    .remove(&key);
+                let result = if failed_before_sdk {
                     Err(object_store::Error::Generic {
                         store: "fixture",
                         source: Box::new(std::io::Error::other(
-                            "injected exact-key delete failure",
+                            "injected exact-key delete failure before SDK request",
                         )),
                     })
                 } else {
-                    self.store.delete(&key).await
+                    match self.store.delete(&key).await {
+                        Ok(()) if failed_after_sdk => Err(object_store::Error::Generic {
+                            store: "fixture",
+                            source: Box::new(std::io::Error::other(
+                                "injected ambiguous exact-key delete response failure",
+                            )),
+                        }),
+                        result => result,
+                    }
                 };
                 match result {
                     Ok(()) | Err(object_store::Error::NotFound { .. }) => {
                         self.owned.lock().expect("owned key lock").remove(&key);
                     }
                     Err(error) => {
-                        // A failed delete may have reached the store. Retrying
-                        // by key could remove a replacement created afterward.
-                        self.owned.lock().expect("owned key lock").remove(&key);
+                        if !failed_before_sdk {
+                            // An SDK error may follow a successful delete.
+                            // Retrying by key could remove a replacement.
+                            self.owned.lock().expect("owned key lock").remove(&key);
+                        }
                         failures.push(CleanupFailure {
                             operation: "delete".into(),
                             key: key.to_string(),
