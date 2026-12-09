@@ -91,13 +91,11 @@ impl Fixture {
     /// Injects a one-shot deletion failure for an exact key.
     #[allow(dead_code, reason = "used by the exact-key teardown regression binary")]
     pub fn fail_delete_once(&self, key: ObjectPath) {
-        self.fail_deletes_once
-            .lock()
-            .expect("delete failure lock")
-            .insert(key);
+        self.fail_deletes_once.lock().expect("delete failure lock").insert(key);
     }
 
-    /// Injects an ambiguous response failure after the SDK deletes an exact key.
+    /// Injects an ambiguous response failure after the SDK deletes an exact
+    /// key.
     #[allow(dead_code, reason = "used by the exact-key teardown regression binary")]
     pub fn fail_delete_response_once(&self, key: ObjectPath) {
         self.fail_delete_responses_once
@@ -109,10 +107,7 @@ impl Fixture {
     /// Returns exact keys passed to the fixture's deletion operation.
     #[allow(dead_code, reason = "used by the exact-key teardown regression binary")]
     pub fn delete_attempts(&self) -> Vec<ObjectPath> {
-        self.delete_attempts
-            .lock()
-            .expect("delete attempts lock")
-            .clone()
+        self.delete_attempts.lock().expect("delete attempts lock").clone()
     }
 
     /// Maps an already valid logical key to its isolated SDK identity.
@@ -278,11 +273,7 @@ impl AsyncFileSystemFixture for Fixture {
                     .lock()
                     .expect("delete attempts lock")
                     .push(key.clone());
-                let failed_before_sdk = self
-                    .fail_deletes_once
-                    .lock()
-                    .expect("delete failure lock")
-                    .remove(&key);
+                let failed_before_sdk = self.fail_deletes_once.lock().expect("delete failure lock").remove(&key);
                 let failed_after_sdk = self
                     .fail_delete_responses_once
                     .lock()
@@ -327,15 +318,8 @@ impl AsyncFileSystemFixture for Fixture {
             if failures.is_empty() {
                 Ok(())
             } else {
-                let summary = failures
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>()
-                    .join("; ");
-                Err(FixtureError::with_source(
-                    summary,
-                    CleanupFailures(failures),
-                ))
+                let summary = failures.iter().map(ToString::to_string).collect::<Vec<_>>().join("; ");
+                Err(FixtureError::with_source(summary, CleanupFailures(failures)))
             }
         })
     }
@@ -448,8 +432,7 @@ impl fmt::Display for CleanupFailure {
             None => write!(
                 formatter,
                 "{} {}: ownership unconfirmed; retained",
-                self.operation,
-                self.key
+                self.operation, self.key
             ),
         }
     }
@@ -462,12 +445,9 @@ pub struct CleanupFailures(Vec<CleanupFailure>);
 impl CleanupFailures {
     /// Returns every original SDK error that caused a cleanup failure.
     pub fn sources(&self) -> impl Iterator<Item = &(dyn Error + 'static)> {
-        self.0.iter().filter_map(|failure| {
-            failure
-                .source
-                .as_ref()
-                .map(|error| error as &(dyn Error + 'static))
-        })
+        self.0
+            .iter()
+            .filter_map(|failure| failure.source.as_ref().map(|error| error as &(dyn Error + 'static)))
     }
 }
 

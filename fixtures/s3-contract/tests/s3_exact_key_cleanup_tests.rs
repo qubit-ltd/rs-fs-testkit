@@ -303,18 +303,10 @@ async fn test_real_fixture_teardown_retries_only_definitely_unsent_delete() {
         .await
         .expect_err("injected deletion must be reported");
     assert!(first.to_string().contains("delete teardown-retry/retry"));
-    assert!(
-        first
-            .to_string()
-            .contains("injected exact-key delete failure")
-    );
+    assert!(first.to_string().contains("injected exact-key delete failure"));
     let source = std::error::Error::source(&first).expect("aggregate cleanup source");
     let sdk_source = std::error::Error::source(source).expect("original SDK error source");
-    assert!(
-        sdk_source
-            .to_string()
-            .contains("injected exact-key delete failure")
-    );
+    assert!(sdk_source.to_string().contains("injected exact-key delete failure"));
     assert!(!exists(&fixture.store, &cleaned).await);
     assert!(exists(&fixture.store, &retry).await);
 
@@ -335,10 +327,7 @@ async fn test_real_fixture_teardown_retries_only_definitely_unsent_delete() {
     let attempts = fixture.delete_attempts();
     assert_eq!(attempts.len(), 3);
     assert_eq!(
-        attempts[..2]
-            .iter()
-            .cloned()
-            .collect::<std::collections::HashSet<_>>(),
+        attempts[..2].iter().cloned().collect::<std::collections::HashSet<_>>(),
         std::collections::HashSet::from([cleaned.clone(), retry.clone()])
     );
     assert_eq!(attempts[2], retry, "only the definitely unsent key retries");
@@ -401,10 +390,7 @@ async fn test_ambiguous_delete_response_does_not_delete_same_key_replacement() {
         )
         .await
         .unwrap();
-    fixture
-        .teardown()
-        .await
-        .expect("indeterminate key is not retried");
+    fixture.teardown().await.expect("indeterminate key is not retried");
 
     assert_eq!(fixture.delete_attempts(), vec![ambiguous.clone()]);
     assert_eq!(
@@ -442,9 +428,7 @@ async fn test_fixture_teardown_aggregates_pending_create_and_delete_failures() {
             .unwrap();
         write.execute().await.unwrap();
     }
-    let request_id = fixture
-        .control
-        .begin_create("aggregate-cleanup/unresolved".into());
+    let request_id = fixture.control.begin_create("aggregate-cleanup/unresolved".into());
     fixture.fail_delete_once(failed.clone());
     fixture.fail_delete_once(failed_again.clone());
 
@@ -458,26 +442,18 @@ async fn test_fixture_teardown_aggregates_pending_create_and_delete_failures() {
             .contains("resolve create ownership aggregate-cleanup/unresolved")
     );
     assert!(error.to_string().contains("delete aggregate-cleanup/fail"));
-    assert!(
-        error
-            .to_string()
-            .contains("delete aggregate-cleanup/fail-again")
-    );
-    assert!(
-        error
-            .to_string()
-            .contains("injected exact-key delete failure")
-    );
+    assert!(error.to_string().contains("delete aggregate-cleanup/fail-again"));
+    assert!(error.to_string().contains("injected exact-key delete failure"));
     let aggregate = std::error::Error::source(&error)
         .and_then(|source| source.downcast_ref::<common::fixture::CleanupFailures>())
         .expect("cleanup aggregate source type");
     let sources = aggregate.sources().collect::<Vec<_>>();
     assert_eq!(sources.len(), 2, "both SDK errors remain inspectable");
-    assert!(sources.iter().all(|source| {
-        source
-            .to_string()
-            .contains("injected exact-key delete failure")
-    }));
+    assert!(
+        sources
+            .iter()
+            .all(|source| { source.to_string().contains("injected exact-key delete failure") })
+    );
     assert!(exists(&fixture.store, &failed).await);
     assert!(exists(&fixture.store, &failed_again).await);
     assert!(!exists(&fixture.store, &normal).await);

@@ -592,11 +592,7 @@ impl FileSystemFixture for TempEvidenceMissingThenDirectoryCleanupFailureFixture
         self.inner.exists_out_of_band(path)
     }
 
-    fn write_file_out_of_band(
-        &self,
-        path: &Path,
-        bytes: &[u8],
-    ) -> qubit_fs_testkit::FixtureResult<FixtureSupport<()>> {
+    fn write_file_out_of_band(&self, path: &Path, bytes: &[u8]) -> qubit_fs_testkit::FixtureResult<FixtureSupport<()>> {
         self.inner.write_file_out_of_band(path, bytes)
     }
 
@@ -632,10 +628,7 @@ fn test_sync_temp_combined_failure_preserves_direct_temp_source_after_evidence_g
         1,
         "the later directory failure must be retained once"
     );
-    assert_eq!(
-        run.failures()[0].check(),
-        Some(ContractCheckId::TempRepeatedLifecycle)
-    );
+    assert_eq!(run.failures()[0].check(), Some(ContractCheckId::TempRepeatedLifecycle));
     assert!(
         run.failures()[0]
             .message()
@@ -664,7 +657,10 @@ fn test_sync_temp_combined_failure_preserves_direct_temp_source_after_evidence_g
         .expect("the original cleanup failure must retain its filesystem error type");
     assert_eq!(Some(original.resource().path()), cleanup_error.path());
     assert_eq!(TempResourceState::CleanupRequired, original.resource().state());
-    assert!(retained.take().is_none(), "the direct recovery source must transfer only once");
+    assert!(
+        retained.take().is_none(),
+        "the direct recovery source must transfer only once"
+    );
     assert!(run.cleanup().completed(), "failure cleanup evidence must be retained");
     assert!(
         fixture.inner.is_empty(),

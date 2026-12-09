@@ -153,15 +153,7 @@ async fn test_rejected_same_key_create_does_not_settle_prior_confirmed_request()
     drop(first_execution);
     assert_eq!(fixture.control.created_keys(), vec![key.to_string()]);
     assert_eq!(
-        fixture
-            .store
-            .get(&key)
-            .await
-            .unwrap()
-            .bytes()
-            .await
-            .unwrap()
-            .as_ref(),
+        fixture.store.get(&key).await.unwrap().bytes().await.unwrap().as_ref(),
         b"first",
         "independent SDK read confirms the first request's stored content"
     );

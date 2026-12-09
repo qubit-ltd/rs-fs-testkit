@@ -28,10 +28,7 @@ use qubit_fs_testkit::FixtureSupport;
 use self::common::MemoryFault;
 use self::common::MemoryFixture;
 
-const DIRECTORY_CHECKS: [ContractCheckId; 2] = [
-    ContractCheckId::DirectoryCreate,
-    ContractCheckId::DirectoryRecursive,
-];
+const DIRECTORY_CHECKS: [ContractCheckId; 2] = [ContractCheckId::DirectoryCreate, ContractCheckId::DirectoryRecursive];
 
 /// Conforming synchronous directory operations accept and reject according
 /// to the `exists_ok` option, while cleaning every created directory.
@@ -43,10 +40,7 @@ fn test_sync_directory_creation_rejection_contract() {
         let run = suite.run_check(id);
         run.assert_satisfied();
         assert!(run.cleanup().completed(), "{id}");
-        assert!(
-            fixture.is_empty(),
-            "{id}: fixture cleanup must remove directories"
-        );
+        assert!(fixture.is_empty(), "{id}: fixture cleanup must remove directories");
     }
 }
 
@@ -121,11 +115,7 @@ fn test_sync_recursive_directory_rejects_collapsed_fixture_mapping_before_provid
 
     assert!(!run.requirements_satisfied());
     assert_eq!(run.failures().len(), 1);
-    assert!(
-        run.failures()[0]
-            .message()
-            .contains("direct parent and child")
-    );
+    assert!(run.failures()[0].message().contains("direct parent and child"));
     assert!(
         fixture.inner.is_empty(),
         "invalid mapping must not register cleanup paths"
@@ -163,11 +153,7 @@ fn test_sync_recursive_directory_rejects_unrelated_fixture_mapping_before_provid
     let run = suite.run_check(ContractCheckId::DirectoryRecursive);
 
     assert_eq!(run.failures().len(), 1);
-    assert!(
-        run.failures()[0]
-            .message()
-            .contains("direct parent and child")
-    );
+    assert!(run.failures()[0].message().contains("direct parent and child"));
     assert!(run.cleanup().completed());
     assert!(
         fixture.inner.is_empty(),
@@ -189,16 +175,8 @@ fn test_sync_directory_creation_rejection_detects_provider_faults() {
             let fixture = MemoryFixture::with_fault(fault);
             let mut suite = FileSystemContractSuite::new(&fixture);
             let run = suite.run_check(id);
-            assert!(
-                !run.requirements_satisfied(),
-                "{fault:?} unexpectedly passed {id}"
-            );
-            assert_eq!(
-                run.failures().len(),
-                1,
-                "{fault:?} at {id}: {:?}",
-                run.failures()
-            );
+            assert!(!run.requirements_satisfied(), "{fault:?} unexpectedly passed {id}");
+            assert_eq!(run.failures().len(), 1, "{fault:?} at {id}: {:?}", run.failures());
             assert_eq!(run.failures()[0].check(), Some(id), "{fault:?}");
             if fault == MemoryFault::IgnoreDirectoryExistsOk {
                 assert_eq!(
@@ -216,6 +194,25 @@ fn test_sync_directory_creation_rejection_detects_provider_faults() {
             );
         }
     }
+}
+
+#[test]
+fn test_sync_exists_ok_directory_failure_is_attributed_and_cleaned_up() {
+    let fixture = MemoryFixture::with_fault(MemoryFault::ExistsOkDirectoryFails);
+    let mut suite = FileSystemContractSuite::new(&fixture);
+    let run = suite.run_check(ContractCheckId::DirectoryCreate);
+
+    assert!(!run.requirements_satisfied());
+    assert_eq!(run.failures().len(), 1);
+    assert_eq!(run.failures()[0].check(), Some(ContractCheckId::DirectoryCreate));
+    assert!(
+        run.failures()[0]
+            .message()
+            .contains("existing directory was not accepted")
+    );
+    assert!(std::error::Error::source(&run.failures()[0]).is_some());
+    assert!(run.cleanup().completed());
+    assert!(fixture.is_empty());
 }
 
 #[derive(Clone, Copy)]
@@ -246,9 +243,7 @@ impl FileSystemFixture for SyncObservationFixture {
         }
         match self.mode {
             ObservationMode::Unsupported => Ok(FixtureSupport::Unsupported),
-            ObservationMode::Error => {
-                Err(FixtureError::new("injected rejection observation failure"))
-            }
+            ObservationMode::Error => Err(FixtureError::new("injected rejection observation failure")),
         }
     }
 
@@ -285,10 +280,7 @@ fn test_sync_directory_rejection_requires_independent_observation() {
             }
             ObservationMode::Error => {
                 assert_eq!(run.failures().len(), 1);
-                assert_eq!(
-                    run.failures()[0].check(),
-                    Some(ContractCheckId::DirectoryCreate)
-                );
+                assert_eq!(run.failures()[0].check(), Some(ContractCheckId::DirectoryCreate));
                 assert!(std::error::Error::source(&run.failures()[0]).is_some());
             }
         }
@@ -342,10 +334,7 @@ mod asynchronous {
             }
         }
 
-        fn exists_out_of_band<'a>(
-            &'a self,
-            path: &'a Path,
-        ) -> FixtureFuture<'a, FixtureSupport<bool>> {
+        fn exists_out_of_band<'a>(&'a self, path: &'a Path) -> FixtureFuture<'a, FixtureSupport<bool>> {
             self.inner.exists_out_of_band(path)
         }
 
@@ -398,11 +387,7 @@ mod asynchronous {
 
             assert!(!run.requirements_satisfied());
             assert_eq!(run.failures().len(), 1);
-            assert!(
-                run.failures()[0]
-                    .message()
-                    .contains("direct parent and child")
-            );
+            assert!(run.failures()[0].message().contains("direct parent and child"));
             assert!(
                 fixture.inner.is_empty(),
                 "invalid mapping must not register cleanup paths"
@@ -442,11 +427,7 @@ mod asynchronous {
             let run = suite.run_check(ContractCheckId::DirectoryRecursive).await;
 
             assert_eq!(run.failures().len(), 1);
-            assert!(
-                run.failures()[0]
-                    .message()
-                    .contains("direct parent and child")
-            );
+            assert!(run.failures()[0].message().contains("direct parent and child"));
             assert!(run.cleanup().completed());
             assert!(
                 fixture.inner.is_empty(),
@@ -470,19 +451,16 @@ mod asynchronous {
             self.inner.path(relative)
         }
 
-        fn exists_out_of_band<'a>(
-            &'a self,
-            path: &'a Path,
-        ) -> FixtureFuture<'a, FixtureSupport<bool>> {
+        fn exists_out_of_band<'a>(&'a self, path: &'a Path) -> FixtureFuture<'a, FixtureSupport<bool>> {
             let call = self.calls.fetch_add(1, Ordering::SeqCst);
             if call < 4 || (matches!(self.mode, ObservationMode::Error) && call < 6) {
                 return self.inner.exists_out_of_band(path);
             }
             match self.mode {
                 ObservationMode::Unsupported => Box::pin(async { Ok(FixtureSupport::Unsupported) }),
-                ObservationMode::Error => Box::pin(async {
-                    Err(FixtureError::new("injected rejection observation failure"))
-                }),
+                ObservationMode::Error => {
+                    Box::pin(async { Err(FixtureError::new("injected rejection observation failure")) })
+                }
             }
         }
 
@@ -502,10 +480,7 @@ mod asynchronous {
                 let run = suite.run_check(id).await;
                 run.assert_satisfied();
                 assert!(run.cleanup().completed(), "{id}");
-                assert!(
-                    fixture.is_empty(),
-                    "{id}: fixture cleanup must remove directories"
-                );
+                assert!(fixture.is_empty(), "{id}: fixture cleanup must remove directories");
             }
         });
     }
@@ -513,17 +488,13 @@ mod asynchronous {
     #[test]
     fn test_async_exists_ok_directory_failure_is_attributed_and_cleaned_up() {
         run_controlled(async {
-            let fixture =
-                AsyncMemoryFixture::with_fault(AsyncMemoryFault::CreateDirectoryFailsOnExistsOk);
+            let fixture = AsyncMemoryFixture::with_fault(AsyncMemoryFault::CreateDirectoryFailsOnExistsOk);
             let mut suite = AsyncFileSystemContractSuite::new(&fixture);
             let run = suite.run_check(ContractCheckId::DirectoryCreate).await;
 
             assert!(!run.requirements_satisfied());
             assert_eq!(run.failures().len(), 1);
-            assert_eq!(
-                run.failures()[0].check(),
-                Some(ContractCheckId::DirectoryCreate)
-            );
+            assert_eq!(run.failures()[0].check(), Some(ContractCheckId::DirectoryCreate));
             assert!(
                 run.failures()[0]
                     .message()
@@ -532,10 +503,7 @@ mod asynchronous {
                 run.failures()[0]
             );
             assert!(run.cleanup().completed());
-            assert!(
-                fixture.is_empty(),
-                "exists_ok failure must not leave resources"
-            );
+            assert!(fixture.is_empty(), "exists_ok failure must not leave resources");
         });
     }
 
@@ -554,16 +522,8 @@ mod asynchronous {
                     let fixture = AsyncMemoryFixture::with_fault(fault);
                     let mut suite = AsyncFileSystemContractSuite::new(&fixture);
                     let run = suite.run_check(id).await;
-                    assert!(
-                        !run.requirements_satisfied(),
-                        "{fault:?} unexpectedly passed {id}"
-                    );
-                    assert_eq!(
-                        run.failures().len(),
-                        1,
-                        "{fault:?} at {id}: {:?}",
-                        run.failures()
-                    );
+                    assert!(!run.requirements_satisfied(), "{fault:?} unexpectedly passed {id}");
+                    assert_eq!(run.failures().len(), 1, "{fault:?} at {id}: {:?}", run.failures());
                     assert_eq!(run.failures()[0].check(), Some(id), "{fault:?}");
                     if fault == AsyncMemoryFault::IgnoreDirectoryExistsOk {
                         assert_eq!(
@@ -613,10 +573,7 @@ mod asynchronous {
                     }
                     ObservationMode::Error => {
                         assert_eq!(run.failures().len(), 1);
-                        assert_eq!(
-                            run.failures()[0].check(),
-                            Some(ContractCheckId::DirectoryCreate)
-                        );
+                        assert_eq!(run.failures()[0].check(), Some(ContractCheckId::DirectoryCreate));
                         assert!(std::error::Error::source(&run.failures()[0]).is_some());
                     }
                 }

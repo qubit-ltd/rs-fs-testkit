@@ -160,7 +160,8 @@ impl ContractFailure {
         self
     }
 
-    /// Adds safe diagnostic context without changing the retained cause or panic.
+    /// Adds safe diagnostic context without changing the retained cause or
+    /// panic.
     ///
     /// # Parameters
     ///
@@ -212,9 +213,8 @@ impl Error for ContractFailure {
 mod tests {
     use std::panic::AssertUnwindSafe;
 
-    use crate::ContractCheckId;
-
     use super::ContractFailure;
+    use crate::ContractCheckId;
 
     #[test]
     fn test_poisoned_panic_lock_still_allows_payload_transfer() {
@@ -237,24 +237,15 @@ mod tests {
 
     #[test]
     fn test_context_update_preserves_check_and_panic_payload() {
-        let failure =
-            ContractFailure::panicked("contract", Box::new(String::from("retained panic")))
-                .at(ContractCheckId::TempAtomic)
-                .with_context("fixture evidence unavailable");
+        let failure = ContractFailure::panicked("contract", Box::new(String::from("retained panic")))
+            .at(ContractCheckId::TempAtomic)
+            .with_context("fixture evidence unavailable");
 
         assert_eq!(Some(ContractCheckId::TempAtomic), failure.check());
-        assert!(
-            failure
-                .message()
-                .starts_with("fixture evidence unavailable; contract")
-        );
+        assert!(failure.message().starts_with("fixture evidence unavailable; contract"));
         assert_eq!(
             "retained panic",
-            *failure
-                .take_panic_payload()
-                .unwrap()
-                .downcast::<String>()
-                .unwrap()
+            *failure.take_panic_payload().unwrap().downcast::<String>().unwrap()
         );
     }
 }

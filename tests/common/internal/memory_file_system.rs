@@ -254,6 +254,8 @@ pub enum MemoryFault {
     RecursiveCreateLeavesParentsMissing,
     /// Fails directory creation before publishing any path.
     CreateDirectoryFails,
+    /// Fails when an existing directory is accepted through `exists_ok`.
+    ExistsOkDirectoryFails,
     /// Ignores `exists_ok = false` for an already existing directory.
     IgnoreDirectoryExistsOk,
     /// Rejects an existing directory with the wrong error kind.
@@ -2011,6 +2013,13 @@ impl FileSystemSpi for MemorySpi {
                 FsErrorKind::PermissionDenied,
                 FsOperation::CreateDir,
                 "injected directory creation failure",
+            ));
+        }
+        if already_existed && exists_ok && state.fault == MemoryFault::ExistsOkDirectoryFails {
+            return Err(FsError::new(
+                FsErrorKind::PermissionDenied,
+                FsOperation::CreateDir,
+                "injected exists_ok directory creation failure",
             ));
         }
         let mut created_ancestors = 0;

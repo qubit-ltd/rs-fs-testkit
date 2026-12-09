@@ -155,10 +155,11 @@ impl<'a> AsyncFileSystemContractSuite<'a> {
     /// `ContractWriterFailure<AsyncWriteAllOperation>`; inspect the owning
     /// operation and take its recovery writer when one is available. If an
     /// abort is itself interrupted, the source may instead retain a
-    /// `ContractWriterFailure<AsyncFileWriter>` for retry. Recover or explicitly
-    /// abort that provider writer before using `finish` for suite-recorded
-    /// cleanup and fixture teardown. Neither recovery nor successful cleanup
-    /// clears the interruption or satisfies the failed check.
+    /// `ContractWriterFailure<AsyncFileWriter>` for retry. Recover or
+    /// explicitly abort that provider writer before using `finish` for
+    /// suite-recorded cleanup and fixture teardown. Neither recovery nor
+    /// successful cleanup clears the interruption or satisfies the failed
+    /// check.
     ///
     /// # Returns
     ///
