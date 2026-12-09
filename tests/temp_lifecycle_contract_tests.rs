@@ -551,6 +551,97 @@ fn test_sync_temp_directory_content_evidence_is_unverified_when_hooks_are_unsupp
 }
 
 #[test]
+fn test_sync_temp_atomic_merges_file_and_directory_evidence_gaps() {
+    let fixture = MemoryFixture::with_fault(MemoryFault::TempWriteHookUnsupported);
+    let mut suite = FileSystemContractSuite::new(&fixture);
+    let run = suite.run_check(ContractCheckId::TempAtomic);
+
+    assert_eq!(run.report().checks().len(), 1);
+    match run.report().checks()[0].outcome() {
+        ContractCheckOutcome::Unverified { reason } => {
+            assert_eq!(reason.matches("write_file_out_of_band hook").count(), 2, "{reason}");
+        }
+        outcome => panic!("both evidence gaps must be merged: {outcome:?}"),
+    }
+    assert_eq!(run.failures().len(), 0);
+    assert!(run.cleanup().completed());
+    assert!(fixture.is_empty());
+}
+
+struct FileEvidenceMissingThenDirectoryFailureFixture {
+    inner: MemoryFixture,
+    write_calls: Cell<usize>,
+}
+
+impl FileSystemFixture for FileEvidenceMissingThenDirectoryFailureFixture {
+    fn file_system(&self) -> &qubit_fs::FileSystem {
+        self.inner.file_system()
+    }
+
+    fn path(&self, relative: &str) -> qubit_fs_testkit::FixtureResult<Path> {
+        self.inner.path(relative)
+    }
+
+    fn read_file(&self, _path: &Path) -> qubit_fs_testkit::FixtureResult<FixtureSupport<Vec<u8>>> {
+        Ok(FixtureSupport::Unsupported)
+    }
+
+    fn exists_out_of_band(&self, path: &Path) -> qubit_fs_testkit::FixtureResult<FixtureSupport<bool>> {
+        self.inner.exists_out_of_band(path)
+    }
+
+    fn write_file_out_of_band(
+        &self,
+        _path: &Path,
+        _bytes: &[u8],
+    ) -> qubit_fs_testkit::FixtureResult<FixtureSupport<()>> {
+        let call = self.write_calls.get() + 1;
+        self.write_calls.set(call);
+        if call == 1 {
+            Ok(FixtureSupport::Unsupported)
+        } else {
+            Err(qubit_fs_testkit::FixtureError::new("injected directory content preparation failure"))
+        }
+    }
+
+    fn seed_empty_directory(&self, relative: &str) -> qubit_fs_testkit::FixtureResult<FixtureSupport<Path>> {
+        self.inner.seed_empty_directory(relative)
+    }
+
+    fn teardown(&self) -> qubit_fs_testkit::FixtureResult<()> {
+        self.inner.teardown()
+    }
+}
+
+#[test]
+fn test_sync_temp_atomic_keeps_one_failed_terminal_after_file_evidence_gap() {
+    let fixture = FileEvidenceMissingThenDirectoryFailureFixture {
+        inner: MemoryFixture::new(),
+        write_calls: Cell::new(0),
+    };
+    let mut suite = FileSystemContractSuite::new(&fixture);
+    let run = suite.run_check(ContractCheckId::TempAtomic);
+
+    assert_eq!(run.report().checks().len(), 1, "a check must have one terminal outcome");
+    assert!(matches!(
+        run.report().checks()[0].outcome(),
+        ContractCheckOutcome::Failed { reason }
+            if reason.contains("hook") && reason.contains("directory content preparation failed")
+    ), "unexpected terminal outcome: {:?}", run.report().checks()[0].outcome());
+    assert_eq!(run.failures().len(), 1, "the later directory failure must be retained once");
+    assert_eq!(run.failures()[0].check(), Some(ContractCheckId::TempAtomic));
+    let mut source = std::error::Error::source(&run.failures()[0]);
+    let mut retained_directory_cause = false;
+    while let Some(error) = source {
+        retained_directory_cause |= error.to_string().contains("injected directory content preparation failure");
+        source = error.source();
+    }
+    assert!(retained_directory_cause, "the original directory failure must remain in the error chain");
+    assert!(run.cleanup().completed(), "failure cleanup evidence must be retained");
+    assert!(fixture.inner.is_empty(), "failed file and directory probes must be cleaned");
+}
+
+#[test]
 fn test_sync_temp_directory_independent_parent_seed_gaps_are_failures_and_cleaned() {
     let cases = [
         (
@@ -838,7 +929,8 @@ fn test_sync_temp_atomic_observes_directory_even_when_file_evidence_is_unavailab
     assert!(
         run.failures().iter().any(|failure| {
             failure.check() == Some(ContractCheckId::TempAtomic)
-                && failure.message() == "temporary publication target already exists"
+                && failure.message().contains("temporary publication target already exists")
+                && failure.message().contains("exists_out_of_band")
         }),
         "{:?}",
         run.failures()

@@ -101,6 +101,8 @@ pub struct FileSystemContractSuite<'a> {
     fixture: &'a dyn FileSystemFixture,
     /// Property snapshot and cleanup state for the current suite run.
     context: ContractContext,
+    /// Temporary-resource evidence gaps awaiting the single check completion.
+    temp_unverified: Vec<String>,
     /// Whether cleanup has already been attempted for this suite.
     teardown_completed: bool,
 }
@@ -120,6 +122,7 @@ impl<'a> FileSystemContractSuite<'a> {
         Self {
             fixture,
             context: ContractContext::new(fixture.file_system().properties()),
+            temp_unverified: Vec::new(),
             teardown_completed: false,
         }
     }
