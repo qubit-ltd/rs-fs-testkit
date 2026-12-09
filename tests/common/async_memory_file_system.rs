@@ -244,6 +244,7 @@ struct CopyGate {
     ever_reached: bool,
     fail_acknowledgement: bool,
     never_acknowledges: bool,
+    delay_next_acknowledgement: bool,
     acknowledgement_polls: usize,
     fail_disarm: bool,
     disarm_calls: usize,
@@ -264,6 +265,7 @@ impl CopyGate {
             ever_reached: false,
             fail_acknowledgement: false,
             never_acknowledges: false,
+            delay_next_acknowledgement: false,
             acknowledgement_polls: 0,
             fail_disarm: false,
             disarm_calls: 0,
@@ -313,6 +315,11 @@ impl CopyGate {
             return Poll::Pending;
         }
         if self.target_reached {
+            if self.delay_next_acknowledgement {
+                self.delay_next_acknowledgement = false;
+                context.waker().wake_by_ref();
+                return Poll::Pending;
+            }
             if self.fail_acknowledgement {
                 return Poll::Ready(Err(FixtureError::new("injected copy acknowledgement failure")));
             }
@@ -1276,6 +1283,14 @@ impl AsyncMemoryFixture {
         self.write_gate.lock().expect("write gate lock").stage_reached()
     }
 
+    /// Delays one write probe acknowledgement after its provider gate is reached.
+    pub fn delay_next_write_cancellation_acknowledgement(&self) {
+        self.write_gate
+            .lock()
+            .expect("write gate lock")
+            .delay_next_acknowledgement = true;
+    }
+
     /// Suspends provider writer aborts until `release_writer_abort` is called.
     pub fn suspend_writer_abort(&self) {
         self.writer_abort_calls.store(0, Ordering::Release);
@@ -1301,6 +1316,14 @@ impl AsyncMemoryFixture {
     /// Reports whether the copy cancellation gate remains armed.
     pub fn copy_cancellation_is_armed(&self) -> bool {
         self.copy_gate.lock().expect("async copy gate lock").armed
+    }
+
+    /// Delays one copy probe acknowledgement after its provider gate is reached.
+    pub fn delay_next_copy_cancellation_acknowledgement(&self) {
+        self.copy_gate
+            .lock()
+            .expect("async copy gate lock")
+            .delay_next_acknowledgement = true;
     }
 
     /// Reports whether the copy provider stage was reached.

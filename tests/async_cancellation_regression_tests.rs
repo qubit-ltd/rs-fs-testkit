@@ -16,10 +16,15 @@ use std::task::Poll;
 use std::task::Waker;
 
 pub use ::qubit_fs_testkit;
+use qubit_fs::copy::AsyncCopyOperationState;
+use qubit_fs::copy::CopyFailureState;
 use qubit_fs::metadata::FileSystemLimit;
 use qubit_fs::metadata::FileSystemLimits;
+use qubit_fs::write::AsyncWriteAllOperationState;
 use qubit_fs::write::AsyncFileWriter;
+use qubit_fs::write::AsyncWriterRecovery;
 use qubit_fs::write::WriteAbortOutcome;
+use qubit_fs::write::WriteFailureState;
 use qubit_fs::write::WriterState;
 use qubit_fs_testkit as testkit;
 use qubit_fs_testkit::AsyncFileSystemContractSuite;
@@ -36,6 +41,122 @@ use self::common::AsyncMemoryFixture;
 use self::common::async_memory_file_system::run_controlled;
 
 mod common;
+
+/// Dropping copy execution at the commit gate transfers its operation once.
+#[test]
+fn test_copy_execution_drop_retains_operation_recovery() {
+    let fixture = AsyncMemoryFixture::new();
+    fixture.delay_next_copy_cancellation_acknowledgement();
+    let mut suite = AsyncFileSystemContractSuite::new(&fixture);
+    let mut check = Box::pin(suite.run_check(ContractCheckId::AsyncCopyCancelCommit));
+    let mut context = Context::from_waker(Waker::noop());
+    let mut reached_commit = false;
+    for _ in 0..64 {
+        assert!(matches!(check.as_mut().poll(&mut context), Poll::Pending));
+        if fixture.copy_cancellation_stage_reached() {
+            reached_commit = true;
+            break;
+        }
+    }
+    assert!(reached_commit, "copy writer must be held at the provider commit gate");
+    assert_eq!(fixture.writer_abort_calls(), 0, "recovery abort must not have started");
+    drop(check);
+
+    assert!(!fixture.copy_cancellation_is_armed(), "copy commit gate must be released");
+    assert_eq!(fixture.copy_cancellation_disarm_calls(), 1, "copy gate releases once");
+    assert_eq!(fixture.writer_abort_calls(), 0, "dropping execution must not start abort");
+    let failure = suite
+        .run()
+        .cleanup()
+        .failures()
+        .first()
+        .expect("interrupted copy execution must retain recovery evidence");
+    assert_eq!(failure.check(), Some(ContractCheckId::AsyncCopyCancelCommit));
+    let source = Error::source(failure)
+        .and_then(|source| source.downcast_ref::<ContractSource>())
+        .expect("retained copy operation source");
+    let retained = source.take().expect("copy operation transfers exactly once");
+    assert!(source.take().is_none(), "copy recovery responsibility cannot transfer twice");
+    let mut retained = retained
+        .downcast::<ContractWriterFailure<qubit_fs::copy::AsyncCopyOperation>>()
+        .unwrap_or_else(|_| panic!("expected retained copy operation"));
+    assert_eq!(retained.writer().state(), AsyncCopyOperationState::Failed(CopyFailureState::Indeterminate));
+    let recovery = retained.writer_mut().take_recovery().expect("copy writer recovery");
+    let mut writer = match recovery {
+        AsyncWriterRecovery::Opened(writer) => *writer,
+        AsyncWriterRecovery::Rejected(_) => panic!("commit gate must retain an opened copy writer"),
+    };
+    assert_eq!(
+        run_controlled(writer.abort_async()).expect("explicit copy abort"),
+        WriteAbortOutcome::NotPublished,
+    );
+    assert_eq!(writer.state(), WriterState::Aborted);
+    assert_eq!(
+        retained.writer().state(),
+        AsyncCopyOperationState::Failed(CopyFailureState::Indeterminate),
+        "explicit abort preserves the operation's cancellation facts",
+    );
+    run_controlled(fixture.teardown()).expect("copy probe cleanup");
+    assert!(fixture.is_empty(), "copy probe resources must be cleaned");
+}
+
+/// Dropping write execution at the commit gate transfers its operation once.
+#[test]
+fn test_write_execution_drop_retains_operation_recovery() {
+    let fixture = AsyncMemoryFixture::new();
+    fixture.delay_next_write_cancellation_acknowledgement();
+    let mut suite = AsyncFileSystemContractSuite::new(&fixture);
+    let mut check = Box::pin(suite.run_check(ContractCheckId::WriteCancelCommit));
+    let mut context = Context::from_waker(Waker::noop());
+    let mut reached_commit = false;
+    for _ in 0..64 {
+        assert!(matches!(check.as_mut().poll(&mut context), Poll::Pending));
+        if fixture.write_cancellation_stage_reached() {
+            reached_commit = true;
+            break;
+        }
+    }
+    assert!(reached_commit, "write writer must be held at the provider commit gate");
+    assert_eq!(fixture.writer_abort_calls(), 0, "recovery abort must not have started");
+    drop(check);
+
+    assert!(!fixture.write_cancellation_is_armed(), "write commit gate must be released");
+    assert_eq!(fixture.write_cancellation_disarm_calls(), 1, "write gate releases once");
+    assert_eq!(fixture.writer_abort_calls(), 0, "dropping execution must not start abort");
+    let failure = suite
+        .run()
+        .cleanup()
+        .failures()
+        .first()
+        .expect("interrupted write execution must retain recovery evidence");
+    assert_eq!(failure.check(), Some(ContractCheckId::WriteCancelCommit));
+    let source = Error::source(failure)
+        .and_then(|source| source.downcast_ref::<ContractSource>())
+        .expect("retained write operation source");
+    let retained = source.take().expect("write operation transfers exactly once");
+    assert!(source.take().is_none(), "write recovery responsibility cannot transfer twice");
+    let mut retained = retained
+        .downcast::<ContractWriterFailure<qubit_fs::write::AsyncWriteAllOperation>>()
+        .unwrap_or_else(|_| panic!("expected retained write operation"));
+    assert_eq!(retained.writer().state(), AsyncWriteAllOperationState::Failed(WriteFailureState::Indeterminate));
+    let recovery = retained.writer_mut().take_recovery().expect("write writer recovery");
+    let mut writer = match recovery {
+        AsyncWriterRecovery::Opened(writer) => *writer,
+        AsyncWriterRecovery::Rejected(_) => panic!("commit gate must retain an opened write writer"),
+    };
+    assert_eq!(
+        run_controlled(writer.abort_async()).expect("explicit write abort"),
+        WriteAbortOutcome::NotPublished,
+    );
+    assert_eq!(writer.state(), WriterState::Aborted);
+    assert_eq!(
+        retained.writer().state(),
+        AsyncWriteAllOperationState::Failed(WriteFailureState::Indeterminate),
+        "explicit abort preserves the operation's cancellation facts",
+    );
+    run_controlled(fixture.teardown()).expect("write probe cleanup");
+    assert!(fixture.is_empty(), "write probe resources must be cleaned");
+}
 
 /// Dropping copy cancellation while recovery abort is suspended retains the
 /// writer.

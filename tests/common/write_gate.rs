@@ -21,6 +21,7 @@ pub(crate) struct WriteGate {
     remaining: usize,
     reached: bool,
     acknowledgement_polls: usize,
+    pub(crate) delay_next_acknowledgement: bool,
     pub(crate) never_acknowledges: bool,
     pub(crate) accepted: u64,
     pub(crate) observed: Vec<AsyncWriteCancellationStage>,
@@ -35,6 +36,7 @@ impl WriteGate {
             remaining: 0,
             reached: false,
             acknowledgement_polls: 0,
+            delay_next_acknowledgement: false,
             never_acknowledges: false,
             accepted: 0,
             observed: Vec::new(),
@@ -77,7 +79,7 @@ impl WriteGate {
 
     /// Reports whether the armed stage has been reached, or an early-disarm
     /// error.
-    pub(crate) fn poll_reached(&mut self) -> Poll<FixtureResult<()>> {
+    pub(crate) fn poll_reached(&mut self, context: &Context<'_>) -> Poll<FixtureResult<()>> {
         self.acknowledgement_polls += 1;
         if self.never_acknowledges {
             return Poll::Pending;
@@ -86,6 +88,11 @@ impl WriteGate {
             return Poll::Ready(Err(FixtureError::new("write gate disarmed before acknowledgement")));
         }
         if self.reached {
+            if self.delay_next_acknowledgement {
+                self.delay_next_acknowledgement = false;
+                context.waker().wake_by_ref();
+                return Poll::Pending;
+            }
             Poll::Ready(Ok(()))
         } else {
             Poll::Pending
