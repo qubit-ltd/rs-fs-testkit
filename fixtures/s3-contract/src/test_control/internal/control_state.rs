@@ -26,6 +26,8 @@ pub(in crate::test_control) struct ControlState {
     pub(in crate::test_control) aborts: AtomicUsize,
     /// Exact keys whose PUT was confirmed successful by the SDK.
     pub(in crate::test_control) created_keys: Mutex<HashSet<String>>,
+    /// Create requests that were dispatched but not confirmed or rejected.
+    pub(in crate::test_control) pending_create_keys: Mutex<HashSet<String>>,
     /// Whether the next abort should fail.
     pub(in crate::test_control) fail_abort: AtomicBool,
 }
