@@ -149,8 +149,9 @@ impl<'a> AsyncFileSystemContractSuite<'a> {
     ///
     /// # Returns
     ///
-    /// Evidence currently retained by the suite; an interrupted session remains
-    /// incomplete until cleanup is retried.
+    /// Evidence currently retained by the suite. An interrupted run remains
+    /// interrupted after cleanup succeeds, and its requirements remain
+    /// unsatisfied.
     #[inline]
     pub const fn run(&self) -> &crate::ContractRun {
         &self.context.run

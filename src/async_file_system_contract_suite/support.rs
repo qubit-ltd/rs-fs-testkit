@@ -24,8 +24,10 @@ impl<'a> AsyncFileSystemContractSuite<'a> {
     /// The first cleanup attempt closes resource preparation and all run
     /// entry points, even when cleanup fails or this future is cancelled. Call
     /// `finish` again to retry cleanup; create a fresh fixture and suite for
-    /// another run. Automatic cleanup during `run_contract`, `run_check`, or
-    /// `run_all` retains facade cleanup and fixture teardown failures in the
+    /// another run. A successful retry updates cleanup state only: it does not
+    /// clear an interrupted run or satisfy its requirements. Automatic cleanup
+    /// during `run_contract`, `run_check`, or `run_all` retains facade cleanup
+    /// and fixture teardown failures in the
     /// returned run's cleanup report. If this future is cancelled, the suite
     /// retains its cleanup ledger and attempt state for a later retry, while
     /// the fixture owner remains responsible for recovery if cleanup cannot
