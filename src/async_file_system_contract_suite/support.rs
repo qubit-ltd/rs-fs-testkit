@@ -31,7 +31,10 @@ impl<'a> AsyncFileSystemContractSuite<'a> {
     /// returned run's cleanup report. If this future is cancelled, the suite
     /// retains its cleanup ledger and attempt state for a later retry, while
     /// the fixture owner remains responsible for recovery if cleanup cannot
-    /// complete.
+    /// complete. `finish` retries only suite-recorded facade cleanup and
+    /// fixture teardown; it does not resume or recover a provider write, copy,
+    /// or temporary-resource session retained by an interrupted check. Recover
+    /// that typed source separately before relying on cleanup completion.
     ///
     /// # Panics
     ///

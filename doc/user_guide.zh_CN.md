@@ -263,7 +263,7 @@ Runner 必须驱动传入的 future 直到完成。若它提前返回或捕获�
 每个套件只对应一次运行。第一次尝试 `finish` 后，准备和运行入口都会关闭。若清理失败或其
 future 被取消，只能通过 `finish` 重试清理；不要再 seed 资源或启动运行。新运行须创建新的
 fixture 和套件。异步套件由调用方选择 runtime 并 await 相同入口。运行 future 被丢弃后，可通过
-`suite.run()` 检查保留结果，并用 `suite.finish().await` 重试清理。丢弃整个套件不会执行异步 I/O，
+`suite.run()` 检查保留的中断状态，先恢复 provider session，再用 `suite.finish().await` 重试套件清理。丢弃整个套件不会执行异步 I/O，
 fixture 所有者必须安排独立 teardown。
 
 `ContractReport` 的断言和查询只描述检查证据。报告成功不能证明运行已完成或清理成功。要验收整次
@@ -292,13 +292,30 @@ operation，可调用 `take_recovery()` 取出 writer 并显式 abort。
 `ContractWriterFailure<AsyncCopyOperation>`，即使该阶段尚未打开 writer 也会保留 operation。
 取出并向下转换 `ContractSource` 后，`error()` 是原始诊断 `ContractFailure`，
 `writer_mut()` 可访问 operation。有 recovery 时，可调用 `take_recovery()` 取出已打开的
-writer 并显式执行 `abort_async()`。请求在目标取消阶段前执行失败时，仍使用
+writer，并匹配 `AsyncWriterRecovery::Opened` 或 `AsyncWriterRecovery::Rejected`；两种变体都持有
+可通过 `abort_async()` 显式中止的 writer。请求在目标取消阶段前执行失败时，仍使用
 `ContractAsyncWriteFailure` 或 `ContractAsyncCopyFailure`，其 `operation_mut()` 可访问 operation。
 取出任一种 source 都会转移恢复责任；丢弃对象不会执行异步 I/O。
+
+外层 `run_check`、`run_contract` 或 `run_all` future 被丢弃后，可在
+`suite.run().cleanup().failures()` 中定位中断检查。对每个 failure 沿
+`std::error::Error::source` 找到 `ContractSource`，只取出一次，再向下转换其所有权值。
+复制和写入取消检查分别保留 `ContractWriterFailure<AsyncCopyOperation>` 与
+`ContractWriterFailure<AsyncWriteAllOperation>`。通过 `writer_mut()` 检查 operation，调用
+`take_recovery()` 取得 `AsyncWriterRecovery`；对 `Opened` 或 `Rejected` 两种变体，都应显式
+abort 其中的 writer。如果恢复 abort 再次中断，则向下转换新的 source 为
+`ContractWriterFailure<AsyncFileWriter>`，重试其保留的 writer。source 与 writer 的类型表明当前
+恢复责任由谁持有；`suite.finish().await` 只重试套件记录的清理和 fixture teardown。provider 恢复或
+清理成功都不会抹去历史 failure，也不会使中断检查满足。若恢复或 teardown 尚未完成，应保持
+fixture 所有者存活，并安排 provider 特定的恢复。
 
 临时资源失败通过 `ContractTempFailure<T>` 保留，其中 `T` 是具体的同步或异步临时文件、
 临时目录类型。取出 `ContractSource` 并向下转换后，可通过 `error()` 检查原始错误，
 通过 `resource_mut()` 显式恢复。转移所有权不会清除运行失败；丢弃包装对象不会执行异步清理。
+外层异步执行 future 被丢弃后，可在 `suite.run().cleanup().failures()` 中定位中断检查，
+再取出失败的 `ContractSource` 并向下转换为 `ContractTempFailure<T>`。根据具体同步或异步类型
+恢复 provider 持有的临时资源。provider session 恢复与 `suite.finish().await` 不同：后者重试套件
+记录的 facade 清理和 fixture teardown。恢复成功或 `finish` 重试成功都不会使中断检查满足。
 
 临时文件在 keep 或 persist 前通过 `write_file_out_of_band` 写入非空的 `b"temp-data"`，
 再用 `read_file` 独立确认。目录检查写入两个内容不同的子项，并在发布后通过

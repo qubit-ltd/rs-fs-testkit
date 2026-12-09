@@ -147,6 +147,19 @@ impl<'a> AsyncFileSystemContractSuite<'a> {
 
     /// Returns retained evidence, including an interrupted execution session.
     ///
+    /// After an outer execution future is dropped, inspect
+    /// `run().cleanup().failures()` to locate the interrupted check and its
+    /// `ContractSource`. Taking that source transfers recovery responsibility.
+    /// Copy and write cancellation checks may retain a
+    /// `ContractWriterFailure<AsyncCopyOperation>` or
+    /// `ContractWriterFailure<AsyncWriteAllOperation>`; inspect the owning
+    /// operation and take its recovery writer when one is available. If an
+    /// abort is itself interrupted, the source may instead retain a
+    /// `ContractWriterFailure<AsyncFileWriter>` for retry. Recover or explicitly
+    /// abort that provider writer before using `finish` for suite-recorded
+    /// cleanup and fixture teardown. Neither recovery nor successful cleanup
+    /// clears the interruption or satisfies the failed check.
+    ///
     /// # Returns
     ///
     /// Evidence currently retained by the suite. An interrupted run remains

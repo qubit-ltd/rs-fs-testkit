@@ -28,6 +28,12 @@ use std::fmt::Result as FmtResult;
 /// inspect the resource or invoke the provider's error formatter. When
 /// diagnostic context is combined with a temporary failure, its direct
 /// `Error::source` remains available through the public recovery pattern below.
+/// For an interrupted asynchronous execution future, inspect
+/// `AsyncFileSystemContractSuite::run().cleanup().failures()` to locate the
+/// retained failure; then follow the same `ContractSource` take and downcast
+/// pattern. Recover that provider-owned temporary resource separately from
+/// calling `AsyncFileSystemContractSuite::finish()` for suite cleanup. Neither
+/// action clears the interrupted check's failure.
 ///
 /// # Examples
 ///
