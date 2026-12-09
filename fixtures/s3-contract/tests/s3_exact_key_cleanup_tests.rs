@@ -275,3 +275,224 @@ async fn test_cleanup_retry_does_not_reclaim_a_key_recreated_after_success() {
         "the unresolved key must be retried"
     );
 }
+
+#[tokio::test]
+async fn test_real_fixture_teardown_retries_only_definitely_unsent_delete() {
+    use qubit_fs::write::WriteDisposition;
+    use qubit_fs::write::WriteOptions;
+    use qubit_fs_testkit::AsyncFileSystemFixture;
+
+    let fixture = common::Fixture::memory("teardown-retry");
+    let cleaned = Path::from("teardown-retry/cleaned");
+    let retry = Path::from("teardown-retry/retry");
+    for name in ["cleaned", "retry"] {
+        let mut write = fixture
+            .filesystem
+            .begin_write_all(
+                qubit_fs::Path::parse_literal(name).unwrap(),
+                b"owned".to_vec(),
+                WriteOptions::default().with_disposition(WriteDisposition::CreateNew),
+            )
+            .unwrap();
+        write.execute().await.unwrap();
+    }
+    fixture.fail_delete_once(retry.clone());
+
+    let first = fixture
+        .teardown()
+        .await
+        .expect_err("injected deletion must be reported");
+    assert!(first.to_string().contains("delete teardown-retry/retry"));
+    assert!(
+        first
+            .to_string()
+            .contains("injected exact-key delete failure")
+    );
+    let source = std::error::Error::source(&first).expect("aggregate cleanup source");
+    let sdk_source = std::error::Error::source(source).expect("original SDK error source");
+    assert!(
+        sdk_source
+            .to_string()
+            .contains("injected exact-key delete failure")
+    );
+    assert!(!exists(&fixture.store, &cleaned).await);
+    assert!(exists(&fixture.store, &retry).await);
+
+    fixture
+        .store
+        .put_opts(
+            &cleaned,
+            Bytes::from_static(b"replacement").into(),
+            object_store::PutOptions {
+                mode: object_store::PutMode::Create,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    fixture.teardown().await.expect("known unsent deletion retries");
+
+    let attempts = fixture.delete_attempts();
+    assert_eq!(attempts.len(), 3);
+    assert_eq!(
+        attempts[..2]
+            .iter()
+            .cloned()
+            .collect::<std::collections::HashSet<_>>(),
+        std::collections::HashSet::from([cleaned.clone(), retry.clone()])
+    );
+    assert_eq!(attempts[2], retry, "only the definitely unsent key retries");
+    assert_eq!(attempts.iter().filter(|key| **key == cleaned).count(), 1);
+    assert_eq!(attempts.iter().filter(|key| **key == retry).count(), 2);
+    assert_eq!(
+        fixture
+            .store
+            .get(&cleaned)
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap()
+            .as_ref(),
+        b"replacement"
+    );
+    assert!(!exists(&fixture.store, &retry).await);
+}
+
+#[tokio::test]
+async fn test_ambiguous_delete_response_does_not_delete_same_key_replacement() {
+    use qubit_fs::write::WriteDisposition;
+    use qubit_fs::write::WriteOptions;
+    use qubit_fs_testkit::AsyncFileSystemFixture;
+
+    let fixture = common::Fixture::memory("ambiguous-delete");
+    let ambiguous = Path::from("ambiguous-delete/key");
+    let mut write = fixture
+        .filesystem
+        .begin_write_all(
+            qubit_fs::Path::parse_literal("key").unwrap(),
+            b"owned".to_vec(),
+            WriteOptions::default().with_disposition(WriteDisposition::CreateNew),
+        )
+        .unwrap();
+    write.execute().await.unwrap();
+    fixture.fail_delete_response_once(ambiguous.clone());
+
+    let first = fixture
+        .teardown()
+        .await
+        .expect_err("ambiguous SDK response must be reported");
+    assert!(
+        first
+            .to_string()
+            .contains("ambiguous exact-key delete response failure")
+    );
+    assert!(!exists(&fixture.store, &ambiguous).await);
+
+    fixture
+        .store
+        .put_opts(
+            &ambiguous,
+            Bytes::from_static(b"replacement").into(),
+            object_store::PutOptions {
+                mode: object_store::PutMode::Create,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    fixture
+        .teardown()
+        .await
+        .expect("indeterminate key is not retried");
+
+    assert_eq!(fixture.delete_attempts(), vec![ambiguous.clone()]);
+    assert_eq!(
+        fixture
+            .store
+            .get(&ambiguous)
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap()
+            .as_ref(),
+        b"replacement"
+    );
+}
+
+#[tokio::test]
+async fn test_fixture_teardown_aggregates_pending_create_and_delete_failures() {
+    use qubit_fs::write::WriteDisposition;
+    use qubit_fs::write::WriteOptions;
+    use qubit_fs_testkit::AsyncFileSystemFixture;
+
+    let fixture = common::Fixture::memory("aggregate-cleanup");
+    let failed = Path::from("aggregate-cleanup/fail");
+    let failed_again = Path::from("aggregate-cleanup/fail-again");
+    let normal = Path::from("aggregate-cleanup/normal");
+    for name in ["fail", "fail-again", "normal"] {
+        let mut write = fixture
+            .filesystem
+            .begin_write_all(
+                qubit_fs::Path::parse_literal(name).unwrap(),
+                b"owned".to_vec(),
+                WriteOptions::default().with_disposition(WriteDisposition::CreateNew),
+            )
+            .unwrap();
+        write.execute().await.unwrap();
+    }
+    let request_id = fixture
+        .control
+        .begin_create("aggregate-cleanup/unresolved".into());
+    fixture.fail_delete_once(failed.clone());
+    fixture.fail_delete_once(failed_again.clone());
+
+    let error = fixture
+        .teardown()
+        .await
+        .expect_err("both cleanup failures must be reported");
+    assert!(
+        error
+            .to_string()
+            .contains("resolve create ownership aggregate-cleanup/unresolved")
+    );
+    assert!(error.to_string().contains("delete aggregate-cleanup/fail"));
+    assert!(
+        error
+            .to_string()
+            .contains("delete aggregate-cleanup/fail-again")
+    );
+    assert!(
+        error
+            .to_string()
+            .contains("injected exact-key delete failure")
+    );
+    let aggregate = std::error::Error::source(&error)
+        .and_then(|source| source.downcast_ref::<common::fixture::CleanupFailures>())
+        .expect("cleanup aggregate source type");
+    let sources = aggregate.sources().collect::<Vec<_>>();
+    assert_eq!(sources.len(), 2, "both SDK errors remain inspectable");
+    assert!(sources.iter().all(|source| {
+        source
+            .to_string()
+            .contains("injected exact-key delete failure")
+    }));
+    assert!(exists(&fixture.store, &failed).await);
+    assert!(exists(&fixture.store, &failed_again).await);
+    assert!(!exists(&fixture.store, &normal).await);
+    assert_eq!(
+        fixture.delete_attempts().len(),
+        3,
+        "normal owned key is still attempted"
+    );
+
+    fixture.control.reject_create(request_id);
+    fixture
+        .teardown()
+        .await
+        .expect("known unsent deletions retry after ownership resolution");
+    assert_eq!(fixture.delete_attempts().len(), 5);
+    assert!(!exists(&fixture.store, &failed).await);
+    assert!(!exists(&fixture.store, &failed_again).await);
+}
