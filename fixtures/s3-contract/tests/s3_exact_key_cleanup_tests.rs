@@ -390,11 +390,10 @@ async fn test_ambiguous_delete_response_does_not_delete_same_key_replacement() {
         )
         .await
         .unwrap();
-    let pending = fixture
+    fixture
         .teardown()
         .await
-        .expect_err("indeterminate key is retained and remains diagnosable");
-    assert!(pending.to_string().contains("ambiguous-delete/key"));
+        .expect("HEAD confirms the old marker is absent after the completed DELETE");
 
     assert_eq!(fixture.delete_attempts(), vec![ambiguous.clone()]);
     assert_eq!(
@@ -409,6 +408,126 @@ async fn test_ambiguous_delete_response_does_not_delete_same_key_replacement() {
             .as_ref(),
         b"replacement"
     );
+}
+
+#[tokio::test]
+async fn test_ambiguous_delete_head_settles_missing_object_without_retry() {
+    use qubit_fs::write::WriteDisposition;
+    use qubit_fs::write::WriteOptions;
+    use qubit_fs_testkit::AsyncFileSystemFixture;
+
+    let fixture = common::Fixture::memory("ambiguous-delete-missing");
+    let key = Path::from("ambiguous-delete-missing/key");
+    let mut write = fixture
+        .filesystem
+        .begin_write_all(
+            qubit_fs::Path::parse_literal("key").unwrap(),
+            b"owned".to_vec(),
+            WriteOptions::default().with_disposition(WriteDisposition::CreateNew),
+        )
+        .unwrap();
+    write.execute().await.unwrap();
+    fixture.fail_delete_response_once(key.clone());
+
+    let first = fixture
+        .teardown()
+        .await
+        .expect_err("the lost response must be reported initially");
+    assert!(
+        first
+            .to_string()
+            .contains("injected ambiguous exact-key delete response failure")
+    );
+    assert!(!exists(&fixture.store, &key).await);
+    fixture
+        .teardown()
+        .await
+        .expect("independent HEAD confirms the completed delete removed the old object");
+    assert_eq!(fixture.delete_attempts(), vec![key]);
+}
+
+#[tokio::test]
+async fn test_ambiguous_delete_keeps_original_source_when_old_marker_remains() {
+    use object_store::Attribute;
+    use object_store::GetOptions;
+    use qubit_fs::write::WriteDisposition;
+    use qubit_fs::write::WriteOptions;
+    use qubit_fs_testkit::AsyncFileSystemFixture;
+
+    let fixture = common::Fixture::memory("ambiguous-delete-old-object");
+    let key = Path::from("ambiguous-delete-old-object/key");
+    let mut write = fixture
+        .filesystem
+        .begin_write_all(
+            qubit_fs::Path::parse_literal("key").unwrap(),
+            b"owned".to_vec(),
+            WriteOptions::default().with_disposition(WriteDisposition::CreateNew),
+        )
+        .unwrap();
+    write.execute().await.unwrap();
+    let original = fixture
+        .store
+        .get_opts(
+            &key,
+            GetOptions {
+                head: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let marker = original
+        .attributes
+        .get(&Attribute::Metadata("qubit-fixture-create-id".into()))
+        .expect("owned marker")
+        .to_string();
+    fixture.fail_delete_response_once(key.clone());
+
+    let first = fixture
+        .teardown()
+        .await
+        .expect_err("the ambiguous response must be reported");
+    assert!(
+        first
+            .to_string()
+            .contains("injected ambiguous exact-key delete response failure")
+    );
+    fixture
+        .store
+        .put_opts(
+            &key,
+            Bytes::from_static(b"old object still present").into(),
+            object_store::PutOptions {
+                mode: object_store::PutMode::Overwrite,
+                attributes: [(Attribute::Metadata("qubit-fixture-create-id".into()), marker)]
+                    .into_iter()
+                    .collect(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    let pending = fixture
+        .teardown()
+        .await
+        .expect_err("a matching old marker must remain unresolved without retry");
+    assert!(pending.to_string().contains("ambiguous-delete-old-object/key"));
+    assert!(
+        pending
+            .to_string()
+            .contains("injected ambiguous exact-key delete response failure")
+    );
+    let aggregate = std::error::Error::source(&pending)
+        .and_then(|source| source.downcast_ref::<common::fixture::CleanupFailures>())
+        .expect("cleanup failure aggregate");
+    assert!(aggregate.sources().any(|source| {
+        source
+            .to_string()
+            .contains("injected ambiguous exact-key delete response failure")
+    }));
+    assert_eq!(fixture.delete_attempts(), vec![key.clone()]);
+    assert!(exists(&fixture.store, &key).await);
 }
 
 #[tokio::test]

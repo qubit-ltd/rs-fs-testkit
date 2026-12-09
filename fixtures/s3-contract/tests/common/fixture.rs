@@ -57,10 +57,29 @@ pub struct Fixture {
     fail_delete_responses_once: Mutex<HashSet<ObjectPath>>,
     delete_attempts: Mutex<Vec<ObjectPath>>,
     deleting: Mutex<HashSet<ObjectPath>>,
-    uncertain_deletes: Mutex<HashSet<ObjectPath>>,
+    uncertain_deletes: Mutex<HashMap<ObjectPath, DeleteUncertainty>>,
     hold_delete_response_once: AtomicBool,
     delete_response_started: tokio::sync::Notify,
     release_delete_response: tokio::sync::Notify,
+}
+
+#[derive(Clone)]
+enum DeleteUncertainty {
+    /// The SDK returned an error without proving whether the remote request can
+    /// still take effect.
+    RequestMayComplete(Arc<object_store::Error>),
+    /// The SDK delete succeeded, but fixture teardown lost the response before
+    /// recording it.
+    ResponseLostAfterSuccess(Arc<object_store::Error>),
+    /// Teardown was dropped while the SDK delete future was in progress.
+    Cancelled,
+}
+
+enum MarkerObservation {
+    Missing,
+    Matching,
+    Different,
+    Failed(Arc<object_store::Error>),
 }
 
 impl Fixture {
@@ -98,7 +117,7 @@ impl Fixture {
             fail_delete_responses_once: Mutex::new(HashSet::new()),
             delete_attempts: Mutex::new(Vec::new()),
             deleting: Mutex::new(HashSet::new()),
-            uncertain_deletes: Mutex::new(HashSet::new()),
+            uncertain_deletes: Mutex::new(HashMap::new()),
             hold_delete_response_once: AtomicBool::new(false),
             delete_response_started: tokio::sync::Notify::new(),
             release_delete_response: tokio::sync::Notify::new(),
@@ -143,6 +162,36 @@ impl Fixture {
     fn object_path(&self, path: &Path) -> FixtureResult<ObjectPath> {
         let key = format!("{}/{}", self.config.prefix, path.as_str());
         ObjectPath::parse(key).map_err(|error| FixtureError::with_source("SDK key failed", error))
+    }
+
+    /// Independently observes whether the current object carries the fixture's
+    /// ownership marker.
+    async fn observe_marker(&self, key: &ObjectPath, marker: &str) -> MarkerObservation {
+        match self
+            .store
+            .get_opts(
+                key,
+                GetOptions {
+                    head: true,
+                    ..Default::default()
+                },
+            )
+            .await
+        {
+            Ok(result) => {
+                let matches = result
+                    .attributes
+                    .get(&Attribute::Metadata("qubit-fixture-create-id".into()))
+                    .is_some_and(|value| value.as_ref() == marker);
+                if matches {
+                    MarkerObservation::Matching
+                } else {
+                    MarkerObservation::Different
+                }
+            }
+            Err(object_store::Error::NotFound { .. }) => MarkerObservation::Missing,
+            Err(error) => MarkerObservation::Failed(Arc::new(error)),
+        }
     }
 }
 
@@ -334,37 +383,103 @@ impl AsyncFileSystemFixture for Fixture {
                 });
             }
             for key in owned {
-                if self
-                    .uncertain_deletes
-                    .lock()
-                    .expect("uncertain delete lock")
-                    .contains(&key)
-                {
-                    failures.push(CleanupFailure {
-                        operation: "delete outcome unresolved".into(),
-                        key: key.to_string(),
-                        source: None,
-                    });
-                    continue;
-                }
-                if self.deleting.lock().expect("deleting key lock").remove(&key) {
-                    self.uncertain_deletes
-                        .lock()
-                        .expect("uncertain delete lock")
-                        .insert(key.clone());
-                    failures.push(CleanupFailure {
-                        operation: "delete outcome unresolved after cancellation".into(),
-                        key: key.to_string(),
-                        source: None,
-                    });
-                    continue;
-                }
                 let marker = self
                     .owned_markers
                     .lock()
                     .expect("owned markers lock")
                     .get(&key)
                     .cloned();
+                let uncertainty = {
+                    let mut uncertain = self.uncertain_deletes.lock().expect("uncertain delete lock");
+                    if uncertain.contains_key(&key) {
+                        uncertain.get(&key).cloned()
+                    } else if self.deleting.lock().expect("deleting key lock").remove(&key) {
+                        uncertain.insert(key.clone(), DeleteUncertainty::Cancelled);
+                        uncertain.get(&key).cloned()
+                    } else {
+                        None
+                    }
+                };
+                if let Some(uncertainty) = uncertainty {
+                    let observation = match marker.as_deref() {
+                        Some(marker) => self.observe_marker(&key, marker).await,
+                        None => MarkerObservation::Different,
+                    };
+                    match uncertainty {
+                        DeleteUncertainty::ResponseLostAfterSuccess(source) => match observation {
+                            MarkerObservation::Missing | MarkerObservation::Different => {
+                                self.uncertain_deletes
+                                    .lock()
+                                    .expect("uncertain delete lock")
+                                    .remove(&key);
+                                self.owned.lock().expect("owned key lock").remove(&key);
+                                self.owned_markers.lock().expect("owned markers lock").remove(&key);
+                            }
+                            MarkerObservation::Matching => failures.push(CleanupFailure {
+                                operation: "delete outcome unresolved; old marker remains".into(),
+                                key: key.to_string(),
+                                source: Some(source),
+                            }),
+                            MarkerObservation::Failed(observation_error) => {
+                                failures.push(CleanupFailure {
+                                    operation: "delete outcome unresolved".into(),
+                                    key: key.to_string(),
+                                    source: Some(source),
+                                });
+                                failures.push(CleanupFailure {
+                                    operation: "observe delete outcome".into(),
+                                    key: key.to_string(),
+                                    source: Some(observation_error),
+                                });
+                            }
+                        },
+                        DeleteUncertainty::RequestMayComplete(source) => {
+                            let observation_label = match &observation {
+                                MarkerObservation::Missing => {
+                                    "HEAD reports the old marker absent, but the request may still complete"
+                                }
+                                MarkerObservation::Matching => "the old marker remains",
+                                MarkerObservation::Different => "a replacement may be affected by a late request",
+                                MarkerObservation::Failed(_) => "HEAD observation failed",
+                            };
+                            failures.push(CleanupFailure {
+                                operation: format!("delete outcome unresolved; {observation_label}"),
+                                key: key.to_string(),
+                                source: Some(Arc::clone(&source)),
+                            });
+                            if let MarkerObservation::Failed(observation_error) = observation {
+                                failures.push(CleanupFailure {
+                                    operation: "observe delete outcome".into(),
+                                    key: key.to_string(),
+                                    source: Some(observation_error),
+                                });
+                            }
+                        }
+                        DeleteUncertainty::Cancelled => {
+                            let observation_label = match &observation {
+                                MarkerObservation::Missing => {
+                                    "HEAD reports missing; a cancelled request may still complete"
+                                }
+                                MarkerObservation::Matching => "the old marker remains",
+                                MarkerObservation::Different => "a replacement may be affected by a late request",
+                                MarkerObservation::Failed(_) => "HEAD observation failed",
+                            };
+                            failures.push(CleanupFailure {
+                                operation: format!("delete outcome unresolved after cancellation; {observation_label}"),
+                                key: key.to_string(),
+                                source: None,
+                            });
+                            if let MarkerObservation::Failed(observation_error) = observation {
+                                failures.push(CleanupFailure {
+                                    operation: "observe delete outcome".into(),
+                                    key: key.to_string(),
+                                    source: Some(observation_error),
+                                });
+                            }
+                        }
+                    }
+                    continue;
+                }
                 let ownership = self
                     .store
                     .get_opts(
@@ -380,7 +495,7 @@ impl AsyncFileSystemFixture for Fixture {
                     failures.push(CleanupFailure {
                         operation: "verify create ownership".into(),
                         key: key.to_string(),
-                        source: ownership.err(),
+                        source: ownership.err().map(Arc::new),
                     });
                     continue;
                 }
@@ -395,6 +510,7 @@ impl AsyncFileSystemFixture for Fixture {
                     .lock()
                     .expect("delete response failure lock")
                     .remove(&key);
+                let mut response_lost_after_success = false;
                 let result = if failed_before_sdk {
                     Err(object_store::Error::Generic {
                         store: "fixture",
@@ -409,12 +525,15 @@ impl AsyncFileSystemFixture for Fixture {
                         self.release_delete_response.notified().await;
                     }
                     match result {
-                        Ok(()) if failed_after_sdk => Err(object_store::Error::Generic {
-                            store: "fixture",
-                            source: Box::new(std::io::Error::other(
-                                "injected ambiguous exact-key delete response failure",
-                            )),
-                        }),
+                        Ok(()) if failed_after_sdk => {
+                            response_lost_after_success = true;
+                            Err(object_store::Error::Generic {
+                                store: "fixture",
+                                source: Box::new(std::io::Error::other(
+                                    "injected ambiguous exact-key delete response failure",
+                                )),
+                            })
+                        }
                         result => result,
                     }
                 };
@@ -422,22 +541,25 @@ impl AsyncFileSystemFixture for Fixture {
                     Ok(()) | Err(object_store::Error::NotFound { .. }) => {
                         self.deleting.lock().expect("deleting key lock").remove(&key);
                         self.owned.lock().expect("owned key lock").remove(&key);
+                        self.owned_markers.lock().expect("owned markers lock").remove(&key);
                     }
                     Err(error) => {
                         self.deleting.lock().expect("deleting key lock").remove(&key);
+                        let source = Arc::new(error);
                         if !failed_before_sdk {
-                            // An SDK error may follow a successful delete.
-                            // Retain the exact key as unresolved, but never
-                            // issue an unconditional retry that could delete a replacement.
-                            self.uncertain_deletes
-                                .lock()
-                                .expect("uncertain delete lock")
-                                .insert(key.clone());
+                            self.uncertain_deletes.lock().expect("uncertain delete lock").insert(
+                                key.clone(),
+                                if response_lost_after_success {
+                                    DeleteUncertainty::ResponseLostAfterSuccess(Arc::clone(&source))
+                                } else {
+                                    DeleteUncertainty::RequestMayComplete(Arc::clone(&source))
+                                },
+                            );
                         }
                         failures.push(CleanupFailure {
                             operation: "delete".into(),
                             key: key.to_string(),
-                            source: Some(error),
+                            source: Some(source),
                         });
                     }
                 }
@@ -549,7 +671,7 @@ impl AsyncFileSystemFixture for Fixture {
 struct CleanupFailure {
     operation: String,
     key: String,
-    source: Option<object_store::Error>,
+    source: Option<Arc<object_store::Error>>,
 }
 
 impl fmt::Display for CleanupFailure {
@@ -570,7 +692,7 @@ impl CleanupFailures {
     pub fn sources(&self) -> impl Iterator<Item = &(dyn Error + 'static)> {
         self.0
             .iter()
-            .filter_map(|failure| failure.source.as_ref().map(|error| error as &(dyn Error + 'static)))
+            .filter_map(|failure| failure.source.as_deref().map(|error| error as &(dyn Error + 'static)))
     }
 }
 
