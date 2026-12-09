@@ -8,7 +8,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 EXPECTED_LOCKS = {
     "Cargo.lock": "d75e48284a17918ca900cfd31f64df74af091c13cec52f22384f1aa3e638178e",
-    "fixtures/s3-contract/Cargo.lock": "39af8e25dfc49130c65c667d3481f042b4283e2f09dac645ed2ad10cec3e8a9f",
+    "fixtures/s3-contract/Cargo.lock": "7b51eef3fc8b8f63f493e79cbe2ba15e765c0c81bc14fc5096a13b0d21aed4e0",
 }
 
 

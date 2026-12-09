@@ -69,6 +69,17 @@ class InputTests(unittest.TestCase):
         (self.root / "rs-mime/Cargo.toml").unlink()
         with self.assertRaises(FileNotFoundError): module.validate_root(self.root)
 
+    def test_empty_sibling_is_rejected(self):
+        with tempfile.TemporaryDirectory() as sibling:
+            with self.assertRaises(FileNotFoundError):
+                module.validate_root(Path(sibling))
+
+    def test_empty_core_pin_is_rejected(self):
+        pin = self.root / "rs-fs-testkit/.infra/ci/local-path-dependencies.tsv"
+        pin.write_text("")
+        with self.assertRaisesRegex(ValueError, "missing rs-fs pin"):
+            module.pinned_core_sha(self.root)
+
     def test_wrong_package_is_rejected(self):
         (self.root / "rs-mime/Cargo.toml").write_text('[package]\nname = "wrong"\n')
         with self.assertRaises(ValueError): module.validate_root(self.root)

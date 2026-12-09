@@ -50,10 +50,10 @@ class ProjectCiHookTests(unittest.TestCase):
 
     def test_workflow_invocation_propagates_identity_check_failure(self):
         command = "python3 -B scripts/check-fs-ecosystem.py --phase check --sibling-root .."
-        self.assertEqual(WORKFLOW.read_text().count(f"run: {command}"), 2)
+        self.assertEqual(WORKFLOW.read_text().count(command), 2)
         workflow = WORKFLOW.read_text()
-        prepare = "./.infra/bin/prepare-local-path-dependencies.sh --checkout-branch ../rs-fs https://github.com/qubit-ltd/rs-fs dev-starfish && ./.infra/bin/prepare-local-path-dependencies.sh --check-locked"
-        self.assertEqual(workflow.count(f"run: {prepare}"), 2)
+        self.assertEqual(workflow.count("python3 -B scripts/prepare-pinned-path-dependencies.py"), 2)
+        self.assertEqual(workflow.count("./.infra/bin/prepare-local-path-dependencies.sh --check-locked"), 2)
         environment = {**self.env, "FAIL_MATCH": "check-fs-ecosystem.py", "FAIL_STATUS": "37"}
         result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", command],
                                 cwd=ROOT, env=environment, check=False)
@@ -63,8 +63,11 @@ class ProjectCiHookTests(unittest.TestCase):
         pin = ROOT / ".infra/ci/local-path-dependencies.tsv"
         self.assertEqual(
             pin.read_text().splitlines(),
-            ["../rs-fs\thttps://github.com/qubit-ltd/rs-fs\t81c7372c88891ff953b55738cf6db7a98c460ae6"],
+            ["../rs-fs\thttps://github.com/qubit-ltd/rs-fs\t6d2695c3e1c9f24de39034e179e455b875b7b17b"],
         )
+        workflows = (WORKFLOW.read_text(), REUSABLE_WORKFLOW.read_text())
+        self.assertNotIn("--checkout-branch", "".join(workflows))
+        self.assertNotIn("dev-starfish", "".join(workflows))
 
     def test_all_reusable_ci_jobs_guard_t0_lock_snapshots(self):
         workflow = REUSABLE_WORKFLOW.read_text()
