@@ -57,7 +57,9 @@ impl<'a> FileSystemContractSuite<'a> {
             ContractCheckId::TempFile => {
                 let reasons = self.execute_temp_file(id)?;
                 if !reasons.is_empty() {
-                    ContractCheckOutcome::Unverified { reason: reasons.join("; ") }
+                    ContractCheckOutcome::Unverified {
+                        reason: reasons.join("; "),
+                    }
                 } else if file {
                     ContractCheckOutcome::Passed
                 } else {
@@ -67,7 +69,9 @@ impl<'a> FileSystemContractSuite<'a> {
             ContractCheckId::TempDirectory => {
                 let reasons = self.execute_temp_directory(id)?;
                 if !reasons.is_empty() {
-                    ContractCheckOutcome::Unverified { reason: reasons.join("; ") }
+                    ContractCheckOutcome::Unverified {
+                        reason: reasons.join("; "),
+                    }
                 } else if directory {
                     ContractCheckOutcome::Passed
                 } else {

@@ -5,7 +5,8 @@
 //
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
-//! Retains an asynchronous execution operation when its suite future is dropped.
+//! Retains an asynchronous execution operation when its suite future is
+//! dropped.
 
 use crate::ContractCheckId;
 use crate::ContractFailure;
@@ -13,6 +14,10 @@ use crate::ContractWriterFailure;
 use crate::internal::probe_disarm_guard::ProbeDisarmGuard;
 
 /// Owns an operation until normal recovery or transfers it before probe disarm.
+///
+/// # Type Parameters
+///
+/// - `O`: Sendable provider operation retained while its execution is pending.
 pub(crate) struct AsyncOperationRecoveryGuard<'a, O: Send + 'static> {
     /// Operation retaining any provider recovery responsibility.
     operation: Option<O>,
@@ -28,6 +33,17 @@ pub(crate) struct AsyncOperationRecoveryGuard<'a, O: Send + 'static> {
 
 impl<'a, O: Send + 'static> AsyncOperationRecoveryGuard<'a, O> {
     /// Couples an admitted operation to its still-armed probe.
+    ///
+    /// # Parameters
+    ///
+    /// - `operation`: Provider operation whose recovery responsibility must be
+    ///   retained.
+    /// - `probe`: Armed probe gate released after the operation is transferred.
+    /// - `id`: Contract check associated with an interruption diagnostic.
+    /// - `has_recovery`: Predicate reporting whether the operation still needs
+    ///   recovery.
+    /// - `interruption`: Static diagnostic recorded if execution is dropped
+    ///   mid-flight.
     pub(crate) fn new(
         operation: O,
         probe: ProbeDisarmGuard<'a>,
@@ -45,6 +61,10 @@ impl<'a, O: Send + 'static> AsyncOperationRecoveryGuard<'a, O> {
     }
 
     /// Borrows the operation while its execution future is being polled.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the operation has already been transferred from this guard.
     pub(crate) fn operation_mut(&mut self) -> &mut O {
         self.operation
             .as_mut()
@@ -52,6 +72,10 @@ impl<'a, O: Send + 'static> AsyncOperationRecoveryGuard<'a, O> {
     }
 
     /// Transfers the operation before releasing the probe gate.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the operation or probe has already been transferred.
     pub(crate) fn finish(mut self) -> (O, bool) {
         let operation = self
             .operation
@@ -77,10 +101,7 @@ impl<O: Send + 'static> Drop for AsyncOperationRecoveryGuard<'_, O> {
                 .expect("operation recovery guard retains its operation");
             let failure = ContractFailure::with_owned_source(
                 self.interruption,
-                ContractWriterFailure::new(
-                    ContractFailure::message_only(self.interruption).at(self.id),
-                    operation,
-                ),
+                ContractWriterFailure::new(ContractFailure::message_only(self.interruption).at(self.id), operation),
             )
             .at(self.id);
             self.probe

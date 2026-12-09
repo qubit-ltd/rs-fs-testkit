@@ -20,8 +20,8 @@ use qubit_fs::copy::AsyncCopyOperationState;
 use qubit_fs::copy::CopyFailureState;
 use qubit_fs::metadata::FileSystemLimit;
 use qubit_fs::metadata::FileSystemLimits;
-use qubit_fs::write::AsyncWriteAllOperationState;
 use qubit_fs::write::AsyncFileWriter;
+use qubit_fs::write::AsyncWriteAllOperationState;
 use qubit_fs::write::AsyncWriterRecovery;
 use qubit_fs::write::WriteAbortOutcome;
 use qubit_fs::write::WriteFailureState;
@@ -62,9 +62,16 @@ fn test_copy_execution_drop_retains_operation_recovery() {
     assert_eq!(fixture.writer_abort_calls(), 0, "recovery abort must not have started");
     drop(check);
 
-    assert!(!fixture.copy_cancellation_is_armed(), "copy commit gate must be released");
+    assert!(
+        !fixture.copy_cancellation_is_armed(),
+        "copy commit gate must be released"
+    );
     assert_eq!(fixture.copy_cancellation_disarm_calls(), 1, "copy gate releases once");
-    assert_eq!(fixture.writer_abort_calls(), 0, "dropping execution must not start abort");
+    assert_eq!(
+        fixture.writer_abort_calls(),
+        0,
+        "dropping execution must not start abort"
+    );
     let failure = suite
         .run()
         .cleanup()
@@ -76,11 +83,17 @@ fn test_copy_execution_drop_retains_operation_recovery() {
         .and_then(|source| source.downcast_ref::<ContractSource>())
         .expect("retained copy operation source");
     let retained = source.take().expect("copy operation transfers exactly once");
-    assert!(source.take().is_none(), "copy recovery responsibility cannot transfer twice");
+    assert!(
+        source.take().is_none(),
+        "copy recovery responsibility cannot transfer twice"
+    );
     let mut retained = retained
         .downcast::<ContractWriterFailure<qubit_fs::copy::AsyncCopyOperation>>()
         .unwrap_or_else(|_| panic!("expected retained copy operation"));
-    assert_eq!(retained.writer().state(), AsyncCopyOperationState::Failed(CopyFailureState::Indeterminate));
+    assert_eq!(
+        retained.writer().state(),
+        AsyncCopyOperationState::Failed(CopyFailureState::Indeterminate)
+    );
     let recovery = retained.writer_mut().take_recovery().expect("copy writer recovery");
     let mut writer = match recovery {
         AsyncWriterRecovery::Opened(writer) => *writer,
@@ -120,9 +133,16 @@ fn test_write_execution_drop_retains_operation_recovery() {
     assert_eq!(fixture.writer_abort_calls(), 0, "recovery abort must not have started");
     drop(check);
 
-    assert!(!fixture.write_cancellation_is_armed(), "write commit gate must be released");
+    assert!(
+        !fixture.write_cancellation_is_armed(),
+        "write commit gate must be released"
+    );
     assert_eq!(fixture.write_cancellation_disarm_calls(), 1, "write gate releases once");
-    assert_eq!(fixture.writer_abort_calls(), 0, "dropping execution must not start abort");
+    assert_eq!(
+        fixture.writer_abort_calls(),
+        0,
+        "dropping execution must not start abort"
+    );
     let failure = suite
         .run()
         .cleanup()
@@ -134,11 +154,17 @@ fn test_write_execution_drop_retains_operation_recovery() {
         .and_then(|source| source.downcast_ref::<ContractSource>())
         .expect("retained write operation source");
     let retained = source.take().expect("write operation transfers exactly once");
-    assert!(source.take().is_none(), "write recovery responsibility cannot transfer twice");
+    assert!(
+        source.take().is_none(),
+        "write recovery responsibility cannot transfer twice"
+    );
     let mut retained = retained
         .downcast::<ContractWriterFailure<qubit_fs::write::AsyncWriteAllOperation>>()
         .unwrap_or_else(|_| panic!("expected retained write operation"));
-    assert_eq!(retained.writer().state(), AsyncWriteAllOperationState::Failed(WriteFailureState::Indeterminate));
+    assert_eq!(
+        retained.writer().state(),
+        AsyncWriteAllOperationState::Failed(WriteFailureState::Indeterminate)
+    );
     let recovery = retained.writer_mut().take_recovery().expect("write writer recovery");
     let mut writer = match recovery {
         AsyncWriterRecovery::Opened(writer) => *writer,

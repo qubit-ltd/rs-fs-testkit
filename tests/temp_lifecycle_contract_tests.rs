@@ -600,7 +600,9 @@ impl FileSystemFixture for FileEvidenceMissingThenDirectoryFailureFixture {
         if call == 1 {
             Ok(FixtureSupport::Unsupported)
         } else {
-            Err(qubit_fs_testkit::FixtureError::new("injected directory content preparation failure"))
+            Err(qubit_fs_testkit::FixtureError::new(
+                "injected directory content preparation failure",
+            ))
         }
     }
 
@@ -623,22 +625,38 @@ fn test_sync_temp_atomic_keeps_one_failed_terminal_after_file_evidence_gap() {
     let run = suite.run_check(ContractCheckId::TempAtomic);
 
     assert_eq!(run.report().checks().len(), 1, "a check must have one terminal outcome");
-    assert!(matches!(
-        run.report().checks()[0].outcome(),
-        ContractCheckOutcome::Failed { reason }
-            if reason.contains("hook") && reason.contains("directory content preparation failed")
-    ), "unexpected terminal outcome: {:?}", run.report().checks()[0].outcome());
-    assert_eq!(run.failures().len(), 1, "the later directory failure must be retained once");
+    assert!(
+        matches!(
+            run.report().checks()[0].outcome(),
+            ContractCheckOutcome::Failed { reason }
+                if reason.contains("hook") && reason.contains("directory content preparation failed")
+        ),
+        "unexpected terminal outcome: {:?}",
+        run.report().checks()[0].outcome()
+    );
+    assert_eq!(
+        run.failures().len(),
+        1,
+        "the later directory failure must be retained once"
+    );
     assert_eq!(run.failures()[0].check(), Some(ContractCheckId::TempAtomic));
     let mut source = std::error::Error::source(&run.failures()[0]);
     let mut retained_directory_cause = false;
     while let Some(error) = source {
-        retained_directory_cause |= error.to_string().contains("injected directory content preparation failure");
+        retained_directory_cause |= error
+            .to_string()
+            .contains("injected directory content preparation failure");
         source = error.source();
     }
-    assert!(retained_directory_cause, "the original directory failure must remain in the error chain");
+    assert!(
+        retained_directory_cause,
+        "the original directory failure must remain in the error chain"
+    );
     assert!(run.cleanup().completed(), "failure cleanup evidence must be retained");
-    assert!(fixture.inner.is_empty(), "failed file and directory probes must be cleaned");
+    assert!(
+        fixture.inner.is_empty(),
+        "failed file and directory probes must be cleaned"
+    );
 }
 
 #[test]
@@ -929,7 +947,9 @@ fn test_sync_temp_atomic_observes_directory_even_when_file_evidence_is_unavailab
     assert!(
         run.failures().iter().any(|failure| {
             failure.check() == Some(ContractCheckId::TempAtomic)
-                && failure.message().contains("temporary publication target already exists")
+                && failure
+                    .message()
+                    .contains("temporary publication target already exists")
                 && failure.message().contains("exists_out_of_band")
         }),
         "{:?}",

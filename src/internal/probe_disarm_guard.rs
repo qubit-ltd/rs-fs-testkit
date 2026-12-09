@@ -103,6 +103,11 @@ impl<'a> ProbeDisarmGuard<'a> {
     }
 
     /// Retains an interruption diagnostic before this guard releases its gate.
+    ///
+    /// # Parameters
+    ///
+    /// - `failure`: Failure to retain if dropping the active operation is
+    ///   interrupted.
     pub(crate) fn record_failure(&mut self, failure: ContractFailure) {
         self.failures.push(failure);
     }

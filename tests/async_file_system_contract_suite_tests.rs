@@ -228,6 +228,14 @@ fn test_async_contract_provider_errors_are_attributed_and_cleaned() {
             ContractCheckId::RepresentationEmpty,
         ),
         (
+            AsyncMemoryFixture::with_fault(AsyncMemoryFault::StatFails),
+            ContractCheckId::DirectoryCreate,
+        ),
+        (
+            AsyncMemoryFixture::with_fault(AsyncMemoryFault::StatFailsOnCall(3)),
+            ContractCheckId::DirectoryCreate,
+        ),
+        (
             AsyncMemoryFixture::with_fault_and_limits(
                 AsyncMemoryFault::ReadFails,
                 FileSystemLimits::unknown().with_max_read_range_bytes(FileSystemLimit::Maximum(4)),

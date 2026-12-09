@@ -456,10 +456,14 @@ pub enum AsyncMemoryFault {
     StatWrongLength,
     /// Fails metadata observations for existing entries.
     StatFails,
+    /// Fails one indexed metadata observation for an existing entry.
+    StatFailsOnCall(usize),
     /// Claims recursive creation while omitting ancestors.
     RecursiveCreateLeavesParentsMissing,
     /// Fails directory creation before publishing any path.
     CreateDirectoryFails,
+    /// Fails a repeated directory create request that permits existing paths.
+    CreateDirectoryFailsOnExistsOk,
     /// Ignores `exists_ok = false` for an already existing directory.
     IgnoreDirectoryExistsOk,
     /// Rejects an existing directory with the wrong error kind.
@@ -1218,6 +1222,7 @@ impl AsyncMemoryFixture {
             reader_calls: Arc::clone(&reader_calls),
             read_error_call: Arc::clone(&read_error_call),
             rename_calls: Arc::clone(&rename_calls),
+            stat_calls: AtomicUsize::new(0),
         })
         .expect("async memory SPI properties must be valid");
         Self {
@@ -1283,7 +1288,8 @@ impl AsyncMemoryFixture {
         self.write_gate.lock().expect("write gate lock").stage_reached()
     }
 
-    /// Delays one write probe acknowledgement after its provider gate is reached.
+    /// Delays one write probe acknowledgement after its provider gate is
+    /// reached.
     pub fn delay_next_write_cancellation_acknowledgement(&self) {
         self.write_gate
             .lock()
@@ -1318,7 +1324,8 @@ impl AsyncMemoryFixture {
         self.copy_gate.lock().expect("async copy gate lock").armed
     }
 
-    /// Delays one copy probe acknowledgement after its provider gate is reached.
+    /// Delays one copy probe acknowledgement after its provider gate is
+    /// reached.
     pub fn delay_next_copy_cancellation_acknowledgement(&self) {
         self.copy_gate
             .lock()
@@ -2141,6 +2148,7 @@ struct AsyncMemorySpi {
     reader_calls: Arc<AtomicUsize>,
     read_error_call: Arc<AtomicUsize>,
     rename_calls: Arc<AtomicUsize>,
+    stat_calls: AtomicUsize,
 }
 
 #[cfg(feature = "async")]
@@ -2260,6 +2268,7 @@ impl AsyncFileSystemSpi for AsyncMemorySpi {
             .get(path.as_str())
             .cloned();
         let fault = self.fault;
+        let stat_call = self.stat_calls.fetch_add(1, Ordering::Relaxed) + 1;
         let cleanup_stat_panics = Arc::clone(&self.cleanup_stat_panics);
         Box::pin(async move {
             if cleanup_stat_panics.load(Ordering::Acquire) {
@@ -2270,6 +2279,13 @@ impl AsyncFileSystemSpi for AsyncMemorySpi {
                     FsErrorKind::PermissionDenied,
                     FsOperation::Stat,
                     "cleanup stat error",
+                ));
+            }
+            if matches!(fault, AsyncMemoryFault::StatFailsOnCall(call) if call == stat_call) && entry.is_some() {
+                return Err(FsError::new(
+                    FsErrorKind::PermissionDenied,
+                    FsOperation::Stat,
+                    "injected indexed metadata observation failure",
                 ));
             }
             if fault == AsyncMemoryFault::StatFails && entry.is_some() {
@@ -2587,6 +2603,13 @@ impl AsyncFileSystemSpi for AsyncMemorySpi {
                     FsErrorKind::PermissionDenied,
                     FsOperation::CreateDir,
                     "injected directory creation failure",
+                ));
+            }
+            if fault == AsyncMemoryFault::CreateDirectoryFailsOnExistsOk && exists_ok {
+                return Err(FsError::new(
+                    FsErrorKind::PermissionDenied,
+                    FsOperation::CreateDir,
+                    "injected exists_ok directory creation failure",
                 ));
             }
             let mut created_ancestors = 0;

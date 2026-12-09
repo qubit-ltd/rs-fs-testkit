@@ -68,14 +68,19 @@ impl FileSystemFixture for CollapsedRecursivePathFixture {
 
 #[test]
 fn test_sync_recursive_directory_rejects_collapsed_fixture_mapping_before_provider_use() {
-    let fixture = CollapsedRecursivePathFixture { inner: MemoryFixture::new() };
+    let fixture = CollapsedRecursivePathFixture {
+        inner: MemoryFixture::new(),
+    };
     let mut suite = FileSystemContractSuite::new(&fixture);
     let run = suite.run_check(ContractCheckId::DirectoryRecursive);
 
     assert!(!run.requirements_satisfied());
     assert_eq!(run.failures().len(), 1);
     assert!(run.failures()[0].message().contains("direct parent and child"));
-    assert!(fixture.inner.is_empty(), "invalid mapping must not register cleanup paths");
+    assert!(
+        fixture.inner.is_empty(),
+        "invalid mapping must not register cleanup paths"
+    );
 }
 
 struct UnrelatedRecursivePathFixture {
@@ -111,7 +116,10 @@ fn test_sync_recursive_directory_rejects_unrelated_fixture_mapping_before_provid
     assert_eq!(run.failures().len(), 1);
     assert!(run.failures()[0].message().contains("direct parent and child"));
     assert!(run.cleanup().completed());
-    assert!(fixture.inner.is_empty(), "premise rejection must precede cleanup registration");
+    assert!(
+        fixture.inner.is_empty(),
+        "premise rejection must precede cleanup registration"
+    );
 }
 
 /// The contract rejects a facade contract violation, wrong error kind, and a
@@ -272,14 +280,19 @@ mod asynchronous {
     #[test]
     fn test_async_recursive_directory_rejects_collapsed_fixture_mapping_before_provider_use() {
         run_controlled(async {
-            let fixture = CollapsedRecursivePathFixture { inner: AsyncMemoryFixture::new() };
+            let fixture = CollapsedRecursivePathFixture {
+                inner: AsyncMemoryFixture::new(),
+            };
             let mut suite = AsyncFileSystemContractSuite::new(&fixture);
             let run = suite.run_check(ContractCheckId::DirectoryRecursive).await;
 
             assert!(!run.requirements_satisfied());
             assert_eq!(run.failures().len(), 1);
             assert!(run.failures()[0].message().contains("direct parent and child"));
-            assert!(fixture.inner.is_empty(), "invalid mapping must not register cleanup paths");
+            assert!(
+                fixture.inner.is_empty(),
+                "invalid mapping must not register cleanup paths"
+            );
         });
     }
 
@@ -317,7 +330,10 @@ mod asynchronous {
             assert_eq!(run.failures().len(), 1);
             assert!(run.failures()[0].message().contains("direct parent and child"));
             assert!(run.cleanup().completed());
-            assert!(fixture.inner.is_empty(), "premise rejection must precede cleanup registration");
+            assert!(
+                fixture.inner.is_empty(),
+                "premise rejection must precede cleanup registration"
+            );
         });
     }
 
@@ -367,6 +383,26 @@ mod asynchronous {
                 assert!(run.cleanup().completed(), "{id}");
                 assert!(fixture.is_empty(), "{id}: fixture cleanup must remove directories");
             }
+        });
+    }
+
+    #[test]
+    fn test_async_exists_ok_directory_failure_is_attributed_and_cleaned_up() {
+        run_controlled(async {
+            let fixture = AsyncMemoryFixture::with_fault(AsyncMemoryFault::CreateDirectoryFailsOnExistsOk);
+            let mut suite = AsyncFileSystemContractSuite::new(&fixture);
+            let run = suite.run_check(ContractCheckId::DirectoryCreate).await;
+
+            assert!(!run.requirements_satisfied());
+            assert_eq!(run.failures().len(), 1);
+            assert_eq!(run.failures()[0].check(), Some(ContractCheckId::DirectoryCreate));
+            assert!(
+                run.failures()[0].message().contains("existing directory was not accepted"),
+                "unexpected failure: {}",
+                run.failures()[0]
+            );
+            assert!(run.cleanup().completed());
+            assert!(fixture.is_empty(), "exists_ok failure must not leave resources");
         });
     }
 

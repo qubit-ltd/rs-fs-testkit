@@ -10,6 +10,7 @@
 mod assertions;
 #[cfg(feature = "async")]
 pub(crate) mod async_operation_recovery_guard;
+#[cfg(feature = "async")]
 pub(crate) mod async_writer_recovery_guard;
 #[cfg(feature = "async")]
 mod catch_unwind_future;

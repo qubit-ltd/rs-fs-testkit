@@ -56,6 +56,12 @@ impl FileSystemContractSuite<'_> {
         }
     }
 
+    /// Executes the directory checks and returns any evidence not independently
+    /// verified.
+    ///
+    /// # Parameters
+    ///
+    /// - `id`: Contract check whose directory behavior is being exercised.
     fn execute_temp_directory_inner(&mut self, id: ContractCheckId) -> Result<(), ContractFailure> {
         let filesystem = self.fixture.file_system();
         let mut options = TempOptions::default();

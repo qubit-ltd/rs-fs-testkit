@@ -93,9 +93,9 @@ impl AsyncFileSystemContractSuite<'_> {
             parent.clone()
         };
         if recursive {
-            let child = qubit_fs::path::RelativePath::parse("child").map_err(
-                |error| ContractFailure::with_source("recursive directory child path is invalid", error).at(id),
-            )?;
+            let child = qubit_fs::path::RelativePath::parse("child").map_err(|error| {
+                ContractFailure::with_source("recursive directory child path is invalid", error).at(id)
+            })?;
             verify_condition(
                 parent.semantics() == target.semantics() && parent.join(&child) == target,
                 id,
