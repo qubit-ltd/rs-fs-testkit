@@ -88,11 +88,7 @@ impl<'a> FileSystemContractSuite<'a> {
                         Ok(reasons) => unverified_reasons.extend(reasons),
                         Err(error) if unverified_reasons.is_empty() => return Err(error),
                         Err(error) => {
-                            return Err(crate::ContractFailure::with_source(
-                                format!("{}; {}", unverified_reasons.join("; "), error.message()),
-                                error,
-                            )
-                            .at(id));
+                            return Err(error.with_context(unverified_reasons.join("; ")).at(id));
                         }
                     }
                 }
