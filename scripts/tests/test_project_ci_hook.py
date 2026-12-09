@@ -9,6 +9,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 HOOK = ROOT / ".infra/project-ci-check.local.sh"
 WORKFLOW = ROOT / ".github/workflows/ci.yml"
+REUSABLE_WORKFLOW = ROOT / ".github/workflows/rs-infra-ci.yml"
 
 
 class ProjectCiHookTests(unittest.TestCase):
@@ -63,6 +64,17 @@ class ProjectCiHookTests(unittest.TestCase):
         self.assertEqual(
             pin.read_text().splitlines(),
             ["../rs-fs\thttps://github.com/qubit-ltd/rs-fs\t81c7372c88891ff953b55738cf6db7a98c460ae6"],
+        )
+
+    def test_all_reusable_ci_jobs_guard_t0_lock_snapshots(self):
+        workflow = REUSABLE_WORKFLOW.read_text()
+        self.assertIn("uses: ./.github/workflows/rs-infra-ci.yml", WORKFLOW.read_text())
+        self.assertEqual(workflow.count("name: Verify T0 Cargo lock snapshots before job"), 13)
+        self.assertEqual(workflow.count("name: Verify T0 Cargo lock snapshots after job"), 13)
+        self.assertIn("if: always()\n        run: python3 -B scripts/check-cargo-lock-snapshot.py", workflow)
+        self.assertEqual(
+            WORKFLOW.read_text().count("run: python3 -B scripts/check-cargo-lock-snapshot.py"),
+            4,
         )
 
 
