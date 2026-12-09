@@ -8,7 +8,6 @@
 
 use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicU64;
 use std::sync::atomic::AtomicUsize;
 
 use super::create_ledger::CreateLedger;
@@ -27,8 +26,6 @@ pub(in crate::test_control) struct ControlState {
     pub(in crate::test_control) aborts: AtomicUsize,
     /// Confirmed and unresolved create state sharing one transition boundary.
     pub(in crate::test_control) create_ledger: Mutex<CreateLedger>,
-    /// Next create request identity.
-    pub(in crate::test_control) next_create_id: AtomicU64,
     /// Whether the next abort should fail.
     pub(in crate::test_control) fail_abort: AtomicBool,
 }

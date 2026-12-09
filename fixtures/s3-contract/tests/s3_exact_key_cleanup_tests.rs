@@ -19,6 +19,7 @@ use object_store::ObjectStore;
 use object_store::ObjectStoreExt;
 use object_store::memory::InMemory;
 use object_store::path::Path;
+use qubit_fs_testkit::AsyncFileSystemFixture;
 
 async fn put(store: &dyn ObjectStore, key: &Path) {
     store.put(key, Bytes::from_static(b"owned").into()).await.unwrap();
@@ -45,6 +46,58 @@ async fn test_successful_verification_cleans_owned_keys_and_keeps_sentinel() {
         assert!(!exists(&store, key).await);
     }
     assert!(exists(&store, &sentinel).await);
+}
+
+#[tokio::test]
+async fn test_cancelled_create_from_second_fixture_does_not_claim_first_fixture_object() {
+    use qubit_fs_s3_contract::S3ContractConfig;
+
+    let store: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
+    let config = S3ContractConfig {
+        endpoint: "memory://".into(),
+        bucket: "contract".into(),
+        region: "local".into(),
+        access_key_id: "test".into(),
+        secret_access_key: "test".into(),
+        prefix: "shared".into(),
+        allow_http: false,
+    };
+    let first = common::Fixture::new(config.clone(), Arc::clone(&store));
+    let second = common::Fixture::new(config, Arc::clone(&store));
+    let key = Path::from("shared/key");
+
+    let first_request = first.control.begin_create(key.to_string());
+    store
+        .put_opts(
+            &key,
+            Bytes::from_static(b"first fixture").into(),
+            object_store::PutOptions {
+                mode: object_store::PutMode::Create,
+                attributes: first.control.create_attributes(first_request),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("first fixture creates shared key");
+    first.control.record_created(first_request);
+
+    // This pending request models a second fixture canceled before its
+    // create-only rejection is observed. Teardown must not mistake the first
+    // fixture's matching key for evidence owned by this request.
+    let _second_request = second.control.begin_create(key.to_string());
+    let teardown = second.teardown().await;
+    assert!(teardown.is_err(), "unresolved rejected create remains reported");
+    assert!(
+        second.delete_attempts().is_empty(),
+        "second fixture must not delete the key"
+    );
+    assert!(exists(store.as_ref(), &key).await, "first fixture's object must remain");
+
+    first.teardown().await.expect("first fixture owns its object");
+    assert!(
+        !exists(store.as_ref(), &key).await,
+        "first fixture can clean up its own object"
+    );
 }
 
 #[tokio::test]

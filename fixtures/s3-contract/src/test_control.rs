@@ -8,6 +8,7 @@
 //! Deterministic fixture-only gates at the adapter/SDK boundary.
 
 use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
@@ -17,6 +18,8 @@ use object_store::Attributes;
 
 use crate::TestStage;
 use crate::test_control::internal::ControlState;
+
+static NEXT_CREATE_ID: AtomicU64 = AtomicU64::new(0);
 
 mod internal;
 
@@ -239,7 +242,9 @@ impl TestControl {
     /// [`Self::reject_create`] to settle this request. Leave canceled requests
     /// pending for teardown to report.
     pub fn begin_create(&self, key: String) -> u64 {
-        let request_id = self.0.next_create_id.fetch_add(1, Ordering::SeqCst);
+        let request_id = NEXT_CREATE_ID
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |next| next.checked_add(1))
+            .expect("create request identity exhausted");
         self.0
             .create_ledger
             .lock()
