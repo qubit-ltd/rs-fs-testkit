@@ -33,8 +33,10 @@ impl<'a> AsyncFileSystemContractSuite<'a> {
     /// the fixture owner remains responsible for recovery if cleanup cannot
     /// complete. `finish` retries only suite-recorded facade cleanup and
     /// fixture teardown; it does not resume or recover a provider write, copy,
-    /// or temporary-resource session retained by an interrupted check. Recover
-    /// that typed source separately before relying on cleanup completion.
+    /// or temporary-resource session. A caller can recover only resources
+    /// actually retained in an error source; the fixture owner remains
+    /// responsible for cleanup when an interrupted check's local resource is
+    /// absent from the report.
     ///
     /// # Panics
     ///
