@@ -12,6 +12,7 @@ use qubit_fs::error::FsErrorKind;
 use qubit_fs::error::FsOperation;
 use qubit_fs::metadata::FileSystemCapability;
 use qubit_fs::path::Path;
+use qubit_fs::path::PathComponent;
 
 use crate::AsyncFileSystemContractSuite;
 use crate::ContractCheckId;
@@ -93,11 +94,14 @@ impl AsyncFileSystemContractSuite<'_> {
             parent.clone()
         };
         if recursive {
-            let child = qubit_fs::path::RelativePath::parse("child").map_err(|error| {
+            let child_name = target.file_name().ok_or_else(|| {
+                ContractFailure::message_only("recursive directory target has no final path component").at(id)
+            })?;
+            let child = PathComponent::parse(child_name).map_err(|error| {
                 ContractFailure::with_source("recursive directory child path is invalid", error).at(id)
             })?;
             verify_condition(
-                parent.semantics() == target.semantics() && parent.join(&child) == target,
+                parent.semantics() == target.semantics() && parent != target && parent.child(&child) == target,
                 id,
                 "recursive directory fixture paths must map to distinct direct parent and child paths",
             )?;
