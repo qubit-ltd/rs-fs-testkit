@@ -89,9 +89,16 @@ impl TestControl {
 
     /// Takes the exact keys whose create requests were confirmed.
     pub fn take_created_keys(&self) -> Vec<String> {
-        std::mem::take(&mut self.0.create_ledger.lock().expect("create ledger").created_keys)
-            .into_keys()
-            .collect()
+        std::mem::take(
+            &mut self
+                .0
+                .create_ledger
+                .lock()
+                .expect("create ledger")
+                .created_keys,
+        )
+        .into_keys()
+        .collect()
     }
 
     /// Atomically snapshots confirmed and unresolved create requests for
@@ -103,7 +110,9 @@ impl TestControl {
     #[doc(hidden)]
     pub fn take_create_snapshot(&self) -> (Vec<(String, String)>, Vec<(u64, String, String)>) {
         let mut ledger = self.0.create_ledger.lock().expect("create ledger");
-        let created = std::mem::take(&mut ledger.created_keys).into_iter().collect();
+        let created = std::mem::take(&mut ledger.created_keys)
+            .into_iter()
+            .collect();
         let pending = ledger
             .pending_creates
             .iter()
@@ -158,7 +167,10 @@ impl TestControl {
     /// * `stage` — operation boundary at which the adapter should pause.
     pub fn arm(&self, stage: TestStage) {
         let mut gate = self.0.gate.lock().expect("test gate lock");
-        assert!(gate.stage.is_none(), "release the previous test gate before rearming");
+        assert!(
+            gate.stage.is_none(),
+            "release the previous test gate before rearming"
+        );
         self.0.accepted.store(0, Ordering::SeqCst);
         gate.stage = Some(stage);
         gate.reached = false;
@@ -243,7 +255,9 @@ impl TestControl {
     /// pending for teardown to report.
     pub fn begin_create(&self, key: String) -> u64 {
         let request_id = NEXT_CREATE_ID
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |next| next.checked_add(1))
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |next| {
+                next.checked_add(1)
+            })
             .expect("create request identity exhausted");
         self.0
             .create_ledger
@@ -301,11 +315,53 @@ impl TestControl {
         );
         marker
             .map(|marker| {
-                [(Attribute::Metadata("qubit-fixture-create-id".into()), marker)]
-                    .into_iter()
-                    .collect()
+                [(
+                    Attribute::Metadata("qubit-fixture-create-id".into()),
+                    marker,
+                )]
+                .into_iter()
+                .collect()
             })
             .unwrap_or_default()
+    }
+
+    /// Returns confirmed ownership evidence for an exact key.
+    pub(crate) fn confirmed_create_marker(&self, key: &str) -> Option<String> {
+        self.0
+            .create_ledger
+            .lock()
+            .expect("create ledger")
+            .created_keys
+            .get(key)
+            .cloned()
+    }
+
+    /// Reconciles HEAD-proven ownership without requeueing a confirmed create.
+    ///
+    /// The request identity, exact key, and marker must all match. The method
+    /// consumes either the pending request or a confirmation that raced with
+    /// the teardown snapshot while holding one ledger lock.
+    pub fn reconcile_pending_create(&self, request_id: u64, key: &str, marker: &str) -> bool {
+        let mut ledger = self.0.create_ledger.lock().expect("create ledger");
+        if ledger
+            .pending_creates
+            .get(&request_id)
+            .is_some_and(|(pending_key, pending_marker)| {
+                pending_key == key && pending_marker == marker
+            })
+        {
+            ledger.pending_creates.remove(&request_id);
+            return true;
+        }
+        if ledger
+            .created_keys
+            .get(key)
+            .is_some_and(|confirmed_marker| confirmed_marker == marker)
+        {
+            ledger.created_keys.remove(key);
+            return true;
+        }
+        false
     }
 
     /// Moves this confirmed request's exact key into the owned-key ledger.
@@ -380,5 +436,30 @@ mod tests {
                 ^ unresolved.iter().any(|(_, candidate, _)| candidate == &key),
             "teardown must observe the confirmed key or its unresolved request"
         );
+    }
+
+    #[test]
+    fn test_reconcile_pending_create_requires_exact_request_key_and_marker() {
+        let control = TestControl::default();
+        let request_id = control.begin_create("exact/key".into());
+        let marker = control.create_marker(request_id);
+
+        assert!(!control.reconcile_pending_create(request_id, "other/key", &marker));
+        assert!(!control.reconcile_pending_create(request_id, "exact/key", "other-marker"));
+        assert!(control.reconcile_pending_create(request_id, "exact/key", &marker));
+        assert!(control.pending_create_keys().is_empty());
+        assert!(control.take_created_keys().is_empty());
+    }
+
+    #[test]
+    fn test_reconcile_consumes_matching_confirmation_after_snapshot() {
+        let control = TestControl::default();
+        let request_id = control.begin_create("raced/key".into());
+        let marker = control.create_marker(request_id);
+        let _snapshot = control.take_create_snapshot();
+        control.record_created(request_id);
+
+        assert!(control.reconcile_pending_create(request_id, "raced/key", &marker));
+        assert!(control.take_created_keys().is_empty());
     }
 }

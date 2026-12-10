@@ -22,7 +22,10 @@ use object_store::path::Path;
 use qubit_fs_testkit::AsyncFileSystemFixture;
 
 async fn put(store: &dyn ObjectStore, key: &Path) {
-    store.put(key, Bytes::from_static(b"owned").into()).await.unwrap();
+    store
+        .put(key, Bytes::from_static(b"owned").into())
+        .await
+        .unwrap();
 }
 
 async fn exists(store: &dyn ObjectStore, key: &Path) -> bool {
@@ -39,7 +42,8 @@ async fn test_successful_verification_cleans_owned_keys_and_keeps_sentinel() {
     }
 
     let (outcome, errors) =
-        common::exact_key_cleanup::run_with_exact_key_cleanup(&store, &owned, async { Ok(()) }).await;
+        common::exact_key_cleanup::run_with_exact_key_cleanup(&store, &owned, async { Ok(()) })
+            .await;
     assert!(outcome.is_ok_and(|result| result.is_ok()));
     assert!(errors.is_empty());
     for key in &owned {
@@ -86,14 +90,23 @@ async fn test_cancelled_create_from_second_fixture_does_not_claim_first_fixture_
     // fixture's matching key for evidence owned by this request.
     let _second_request = second.control.begin_create(key.to_string());
     let teardown = second.teardown().await;
-    assert!(teardown.is_err(), "unresolved rejected create remains reported");
+    assert!(
+        teardown.is_err(),
+        "unresolved rejected create remains reported"
+    );
     assert!(
         second.delete_attempts().is_empty(),
         "second fixture must not delete the key"
     );
-    assert!(exists(store.as_ref(), &key).await, "first fixture's object must remain");
+    assert!(
+        exists(store.as_ref(), &key).await,
+        "first fixture's object must remain"
+    );
 
-    first.teardown().await.expect("first fixture owns its object");
+    first
+        .teardown()
+        .await
+        .expect("first fixture owns its object");
     assert!(
         !exists(store.as_ref(), &key).await,
         "first fixture can clean up its own object"
@@ -237,7 +250,12 @@ async fn test_successful_verification_with_cleanup_failure_fails() {
     .catch_unwind()
     .await
     .expect_err("cleanup failure must fail successful verification");
-    assert!(panic.downcast_ref::<String>().unwrap().contains("owned/fail-delete"));
+    assert!(
+        panic
+            .downcast_ref::<String>()
+            .unwrap()
+            .contains("owned/fail-delete")
+    );
 }
 
 #[tokio::test]
@@ -356,10 +374,18 @@ async fn test_real_fixture_teardown_retries_only_definitely_unsent_delete() {
         .await
         .expect_err("injected deletion must be reported");
     assert!(first.to_string().contains("delete teardown-retry/retry"));
-    assert!(first.to_string().contains("injected exact-key delete failure"));
+    assert!(
+        first
+            .to_string()
+            .contains("injected exact-key delete failure")
+    );
     let source = std::error::Error::source(&first).expect("aggregate cleanup source");
     let sdk_source = std::error::Error::source(source).expect("original SDK error source");
-    assert!(sdk_source.to_string().contains("injected exact-key delete failure"));
+    assert!(
+        sdk_source
+            .to_string()
+            .contains("injected exact-key delete failure")
+    );
     assert!(!exists(&fixture.store, &cleaned).await);
     assert!(exists(&fixture.store, &retry).await);
 
@@ -375,12 +401,18 @@ async fn test_real_fixture_teardown_retries_only_definitely_unsent_delete() {
         )
         .await
         .unwrap();
-    fixture.teardown().await.expect("known unsent deletion retries");
+    fixture
+        .teardown()
+        .await
+        .expect("known unsent deletion retries");
 
     let attempts = fixture.delete_attempts();
     assert_eq!(attempts.len(), 3);
     assert_eq!(
-        attempts[..2].iter().cloned().collect::<std::collections::HashSet<_>>(),
+        attempts[..2]
+            .iter()
+            .cloned()
+            .collect::<std::collections::HashSet<_>>(),
         std::collections::HashSet::from([cleaned.clone(), retry.clone()])
     );
     assert_eq!(attempts[2], retry, "only the definitely unsent key retries");
@@ -552,9 +584,12 @@ async fn test_ambiguous_delete_keeps_original_source_when_old_marker_remains() {
             Bytes::from_static(b"old object still present").into(),
             object_store::PutOptions {
                 mode: object_store::PutMode::Overwrite,
-                attributes: [(Attribute::Metadata("qubit-fixture-create-id".into()), marker)]
-                    .into_iter()
-                    .collect(),
+                attributes: [(
+                    Attribute::Metadata("qubit-fixture-create-id".into()),
+                    marker,
+                )]
+                .into_iter()
+                .collect(),
                 ..Default::default()
             },
         )
@@ -565,7 +600,11 @@ async fn test_ambiguous_delete_keeps_original_source_when_old_marker_remains() {
         .teardown()
         .await
         .expect_err("a matching old marker must remain unresolved without retry");
-    assert!(pending.to_string().contains("ambiguous-delete-old-object/key"));
+    assert!(
+        pending
+            .to_string()
+            .contains("ambiguous-delete-old-object/key")
+    );
     assert!(
         pending
             .to_string()
@@ -604,7 +643,9 @@ async fn test_fixture_teardown_aggregates_pending_create_and_delete_failures() {
             .unwrap();
         write.execute().await.unwrap();
     }
-    let request_id = fixture.control.begin_create("aggregate-cleanup/unresolved".into());
+    let request_id = fixture
+        .control
+        .begin_create("aggregate-cleanup/unresolved".into());
     fixture.fail_delete_once(failed.clone());
     fixture.fail_delete_once(failed_again.clone());
 
@@ -615,20 +656,43 @@ async fn test_fixture_teardown_aggregates_pending_create_and_delete_failures() {
     assert!(
         error
             .to_string()
-            .contains("resolve create ownership aggregate-cleanup/unresolved")
+            .contains("resolve create ownership (object missing) aggregate-cleanup/unresolved")
     );
     assert!(error.to_string().contains("delete aggregate-cleanup/fail"));
-    assert!(error.to_string().contains("delete aggregate-cleanup/fail-again"));
-    assert!(error.to_string().contains("injected exact-key delete failure"));
+    assert!(
+        error
+            .to_string()
+            .contains("delete aggregate-cleanup/fail-again")
+    );
+    assert!(
+        error
+            .to_string()
+            .contains("injected exact-key delete failure")
+    );
     let aggregate = std::error::Error::source(&error)
         .and_then(|source| source.downcast_ref::<common::fixture::CleanupFailures>())
         .expect("cleanup aggregate source type");
     let sources = aggregate.sources().collect::<Vec<_>>();
-    assert_eq!(sources.len(), 2, "both SDK errors remain inspectable");
+    assert_eq!(
+        sources.len(),
+        3,
+        "missing-object and both delete SDK errors remain inspectable"
+    );
     assert!(
         sources
             .iter()
-            .all(|source| { source.to_string().contains("injected exact-key delete failure") })
+            .filter(|source| {
+                source
+                    .to_string()
+                    .contains("injected exact-key delete failure")
+            })
+            .count()
+            == 2
+    );
+    assert!(
+        sources
+            .iter()
+            .any(|source| source.to_string().contains("aggregate-cleanup/unresolved"))
     );
     assert!(exists(&fixture.store, &failed).await);
     assert!(exists(&fixture.store, &failed_again).await);
@@ -655,7 +719,10 @@ async fn test_fixture_teardown_retains_object_when_create_marker_is_missing_or_m
     use qubit_fs::write::WriteOptions;
     use qubit_fs_testkit::AsyncFileSystemFixture;
 
-    for (prefix, marker) in [("missing-marker", None), ("mismatched-marker", Some("other"))] {
+    for (prefix, marker) in [
+        ("missing-marker", None),
+        ("mismatched-marker", Some("other")),
+    ] {
         let fixture = common::Fixture::memory(prefix);
         let key = Path::from(format!("{prefix}/key"));
         let mut write = fixture
@@ -699,10 +766,192 @@ async fn test_fixture_teardown_retains_object_when_create_marker_is_missing_or_m
         assert!(error.to_string().contains("verify create ownership"));
         assert_eq!(fixture.delete_attempts().len(), 0);
         assert_eq!(
-            fixture.store.get(&key).await.unwrap().bytes().await.unwrap().as_ref(),
+            fixture
+                .store
+                .get(&key)
+                .await
+                .unwrap()
+                .bytes()
+                .await
+                .unwrap()
+                .as_ref(),
             b"replacement"
         );
     }
+}
+
+#[tokio::test]
+async fn test_teardown_reconciles_head_proven_pending_create_once() {
+    use qubit_fs_testkit::AsyncFileSystemFixture;
+
+    let fixture = common::Fixture::memory("pending-create-reconciled");
+    let key = Path::from("pending-create-reconciled/key");
+    let request_id = fixture.control.begin_create(key.to_string());
+    fixture
+        .store
+        .put_opts(
+            &key,
+            Bytes::from_static(b"committed pending create").into(),
+            object_store::PutOptions {
+                mode: object_store::PutMode::Create,
+                attributes: fixture.control.create_attributes(request_id),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    fixture.path("key").unwrap();
+
+    fixture
+        .teardown()
+        .await
+        .expect("HEAD proves this request owns the key");
+    fixture
+        .teardown()
+        .await
+        .expect("reconciled create is not enqueued again");
+    assert_eq!(fixture.delete_attempts(), vec![key.clone()]);
+    assert!(!exists(&fixture.store, &key).await);
+}
+
+#[tokio::test]
+async fn test_pending_create_missing_and_marker_mismatch_are_distinct_and_remain_pending() {
+    use qubit_fs_testkit::AsyncFileSystemFixture;
+
+    for (prefix, has_object, expected_operation) in [
+        (
+            "pending-create-missing",
+            false,
+            "resolve create ownership (object missing)",
+        ),
+        (
+            "pending-create-mismatch",
+            true,
+            "resolve create ownership (marker mismatch)",
+        ),
+    ] {
+        let fixture = common::Fixture::memory(prefix);
+        let key = Path::from(format!("{prefix}/key"));
+        let request_id = fixture.control.begin_create(key.to_string());
+        if has_object {
+            fixture
+                .store
+                .put_opts(
+                    &key,
+                    Bytes::from_static(b"unowned replacement").into(),
+                    object_store::PutOptions {
+                        mode: object_store::PutMode::Create,
+                        attributes: [(
+                            object_store::Attribute::Metadata("qubit-fixture-create-id".into()),
+                            format!("{}-other", fixture.control.create_marker(request_id)),
+                        )]
+                        .into_iter()
+                        .collect(),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+        }
+
+        let error = fixture
+            .teardown()
+            .await
+            .expect_err("unproven ownership remains pending");
+        assert!(error.to_string().contains(expected_operation), "{error}");
+        assert_eq!(fixture.control.pending_create_keys(), vec![key.to_string()]);
+        assert!(fixture.delete_attempts().is_empty());
+        if has_object {
+            assert!(
+                exists(&fixture.store, &key).await,
+                "marker mismatch must retain replacement"
+            );
+        } else {
+            let aggregate = std::error::Error::source(&error)
+                .and_then(|source| source.downcast_ref::<common::fixture::CleanupFailures>())
+                .expect("cleanup source aggregate");
+            assert_eq!(
+                aggregate.sources().count(),
+                1,
+                "NotFound source is preserved"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn test_if_match_reads_pending_create_marker_and_keeps_other_object_unowned() {
+    use qubit_fs::metadata::ResourceVersion;
+    use qubit_fs::write::WriteDisposition;
+    use qubit_fs::write::WriteOptions;
+    use qubit_fs::write::WritePrecondition;
+    use qubit_fs_testkit::AsyncFileSystemFixture;
+
+    let fixture = common::Fixture::memory("pending-update");
+    let key = Path::from("pending-update/key");
+    let pending_id = fixture.control.begin_create(key.to_string());
+    fixture
+        .store
+        .put_opts(
+            &key,
+            Bytes::from_static(b"before").into(),
+            object_store::PutOptions {
+                mode: object_store::PutMode::Create,
+                attributes: fixture.control.create_attributes(pending_id),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let etag = fixture.store.head(&key).await.unwrap().e_tag.unwrap();
+    let mut update = fixture
+        .filesystem
+        .begin_write_all(
+            qubit_fs::Path::parse_literal("key").unwrap(),
+            b"after".to_vec(),
+            WriteOptions::default()
+                .with_disposition(WriteDisposition::CreateOrReplace)
+                .with_precondition(WritePrecondition::IfMatch(ResourceVersion::new(
+                    etag.clone(),
+                ))),
+        )
+        .unwrap();
+    update.execute().await.expect("matching ETag update");
+    assert_eq!(fixture.control.put_calls(), 1);
+
+    let other_key = Path::from("pending-update/other");
+    fixture.path("other").unwrap();
+    fixture
+        .store
+        .put(&other_key, Bytes::from_static(b"unowned").into())
+        .await
+        .unwrap();
+    let mut wrong_etag = fixture
+        .filesystem
+        .begin_write_all(
+            qubit_fs::Path::parse_literal("other").unwrap(),
+            b"must not replace".to_vec(),
+            WriteOptions::default()
+                .with_disposition(WriteDisposition::CreateOrReplace)
+                .with_precondition(WritePrecondition::IfMatch(ResourceVersion::new(
+                    "wrong-etag",
+                ))),
+        )
+        .unwrap();
+    assert!(wrong_etag.execute().await.is_err());
+    assert_eq!(
+        fixture.control.put_calls(),
+        2,
+        "conditional PUT was committed to SDK"
+    );
+    assert!(fixture.store.head(&other_key).await.is_ok());
+
+    fixture
+        .teardown()
+        .await
+        .expect("pending object marker remains owned");
+    assert_eq!(fixture.delete_attempts(), vec![key.clone()]);
+    assert!(exists(&fixture.store, &other_key).await);
 }
 
 #[tokio::test]

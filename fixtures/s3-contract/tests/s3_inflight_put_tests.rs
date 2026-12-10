@@ -45,7 +45,10 @@ async fn test_cancelled_inflight_put_remains_indeterminate_during_abort() {
             request.extend_from_slice(&chunk[..count]);
             if let Some(boundary) = request.windows(4).position(|bytes| bytes == b"\r\n\r\n") {
                 let headers = String::from_utf8_lossy(&request[..boundary]).to_ascii_lowercase();
-                assert!(headers.contains("x-amz-meta-qubit-fixture-create-id:"), "{headers}");
+                assert!(
+                    headers.contains("x-amz-meta-qubit-fixture-create-id:"),
+                    "{headers}"
+                );
                 let length: usize = headers
                     .lines()
                     .find_map(|line| line.strip_prefix("content-length:"))
@@ -146,7 +149,7 @@ async fn test_fixture_teardown_recovers_committed_put_after_response_is_lost() {
     let (server_result_tx, server_result_rx) = tokio::sync::oneshot::channel();
     let server = tokio::spawn(async move {
         let (mut put_socket, _) = listener.accept().await.expect("PUT connection");
-        let put_headers = read_complete_http_request(&mut put_socket).await;
+        let (put_headers, _) = read_complete_http_request(&mut put_socket).await;
         assert!(put_headers.starts_with("put "), "{put_headers}");
         let marker = put_headers
             .lines()
@@ -162,9 +165,12 @@ async fn test_fixture_teardown_recovers_committed_put_after_response_is_lost() {
         let mut delete_count = 0;
         while delete_count == 0 {
             let (mut socket, _) = listener.accept().await.expect("teardown request");
-            let request = read_complete_http_request(&mut socket).await;
+            let (request, body) = read_complete_http_request(&mut socket).await;
             if request.starts_with("head ") {
-                assert!(present, "HEAD after deletion must not claim the object exists");
+                assert!(
+                    present,
+                    "HEAD after deletion must not claim the object exists"
+                );
                 head_count += 1;
                 socket
                     .write_all(
@@ -177,6 +183,13 @@ async fn test_fixture_teardown_recovers_committed_put_after_response_is_lost() {
                     .expect("HEAD response");
             } else if request.starts_with("post ") && request.contains("?delete") {
                 assert!(present, "teardown may delete only the committed object");
+                let body = body.expect("DELETE request body");
+                let deleted_keys: Vec<_> = body
+                    .split("<Key>")
+                    .skip(1)
+                    .filter_map(|element| element.split_once("</Key>").map(|(key, _)| key))
+                    .collect();
+                assert_eq!(deleted_keys, ["committed-inflight/key"]);
                 present = false;
                 delete_count += 1;
                 socket
@@ -246,7 +259,10 @@ async fn test_fixture_teardown_recovers_committed_put_after_response_is_lost() {
                 }
             };
             drop(execution);
-            assert_eq!(fixture.control.pending_create_keys(), vec!["committed-inflight/key"]);
+            assert_eq!(
+                fixture.control.pending_create_keys(),
+                vec!["committed-inflight/key"]
+            );
 
             let Some(AsyncWriterRecovery::Opened(mut writer)) = operation.take_recovery() else {
                 return Err("cancelled create remains recoverable".into());
@@ -275,7 +291,210 @@ async fn test_fixture_teardown_recovers_committed_put_after_response_is_lost() {
     .expect("inflight PUT teardown completed and server assertions passed");
 }
 
-async fn read_complete_http_request(socket: &mut tokio::net::TcpStream) -> String {
+#[tokio::test]
+async fn test_pending_create_head_failure_preserves_sdk_source_and_never_deletes_unknown_key() {
+    use qubit_fs_testkit::AsyncFileSystemFixture;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("local listener");
+    let address = listener.local_addr().expect("listener address");
+    let server = tokio::spawn(async move {
+        let mut requests = Vec::new();
+        for _ in 0..2 {
+            let (mut socket, _) = listener.accept().await.expect("pending HEAD");
+            let (request, _) = read_complete_http_request(&mut socket).await;
+            assert!(request.starts_with("head "), "{request}");
+            requests.push(request);
+            socket
+                .write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .await
+                .expect("HEAD failure response");
+        }
+        assert!(
+            requests
+                .iter()
+                .any(|request| request.contains("/head-observation/pending"))
+        );
+        assert!(
+            requests
+                .iter()
+                .any(|request| request.contains("/head-observation/other"))
+        );
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(100), listener.accept())
+                .await
+                .is_err(),
+            "unknown ownership and injected delete failure must not send DELETE"
+        );
+    });
+
+    let config = S3ContractConfig {
+        endpoint: format!("http://{address}"),
+        bucket: "fixture".into(),
+        region: "test-region".into(),
+        access_key_id: "test".into(),
+        secret_access_key: "test".into(),
+        prefix: "head-observation".into(),
+        allow_http: true,
+    };
+    let store: Arc<dyn ObjectStore> = Arc::new(
+        object_store::aws::AmazonS3Builder::new()
+            .with_endpoint(&config.endpoint)
+            .with_allow_http(true)
+            .with_bucket_name(&config.bucket)
+            .with_region(&config.region)
+            .with_access_key_id(&config.access_key_id)
+            .with_secret_access_key(&config.secret_access_key)
+            .with_retry(object_store::RetryConfig {
+                max_retries: 0,
+                ..Default::default()
+            })
+            .build()
+            .expect("local HTTP S3 SDK client"),
+    );
+    let fixture = common::Fixture::new(config, store);
+    fixture
+        .control
+        .begin_create("head-observation/pending".into());
+    fixture
+        .control
+        .begin_create("head-observation/other".into());
+
+    common::http_support::run_http_scenario(
+        "pending create ownership HEAD failure",
+        server,
+        || {},
+        async move {
+            let error = fixture
+                .teardown()
+                .await
+                .expect_err("HEAD failures for both pending keys aggregate");
+            assert!(
+                error
+                    .to_string()
+                    .contains("observe pending create ownership head-observation/pending")
+            );
+            assert!(
+                error
+                    .to_string()
+                    .contains("observe pending create ownership head-observation/other")
+            );
+            let aggregate = std::error::Error::source(&error)
+                .and_then(|source| source.downcast_ref::<common::fixture::CleanupFailures>())
+                .expect("cleanup failure aggregate");
+            let sources = aggregate
+                .sources()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>();
+            assert_eq!(
+                sources.len(),
+                2,
+                "both original SDK errors remain inspectable"
+            );
+            assert!(
+                sources
+                    .iter()
+                    .all(|source| source.contains("503 Service Unavailable"))
+            );
+            assert_eq!(fixture.control.pending_create_keys().len(), 2);
+            assert!(
+                fixture.delete_attempts().is_empty(),
+                "unknown ownership is never deleted"
+            );
+            Ok(())
+        },
+    )
+    .await
+    .expect("SDK HEAD error retained with no unknown-key DELETE");
+}
+
+#[tokio::test]
+async fn test_if_match_head_failure_is_not_counted_as_put() {
+    use qubit_fs::metadata::ResourceVersion;
+    use qubit_fs::write::WriteDisposition;
+    use qubit_fs::write::WriteFailureState;
+    use qubit_fs::write::WriteOptions;
+    use qubit_fs::write::WritePrecondition;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("local listener");
+    let address = listener.local_addr().expect("listener address");
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.expect("conditional HEAD");
+        let (request, _) = read_complete_http_request(&mut socket).await;
+        assert!(request.starts_with("head "), "{request}");
+        socket
+            .write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .await
+            .expect("HEAD failure response");
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(100), listener.accept())
+                .await
+                .is_err(),
+            "failed ownership HEAD must not dispatch a PUT"
+        );
+    });
+    let config = S3ContractConfig {
+        endpoint: format!("http://{address}"),
+        bucket: "fixture".into(),
+        region: "test-region".into(),
+        access_key_id: "test".into(),
+        secret_access_key: "test".into(),
+        prefix: "if-match-head-failure".into(),
+        allow_http: true,
+    };
+    let store: Arc<dyn ObjectStore> = Arc::new(
+        object_store::aws::AmazonS3Builder::new()
+            .with_endpoint(&config.endpoint)
+            .with_allow_http(true)
+            .with_bucket_name(&config.bucket)
+            .with_region(&config.region)
+            .with_access_key_id(&config.access_key_id)
+            .with_secret_access_key(&config.secret_access_key)
+            .with_retry(object_store::RetryConfig {
+                max_retries: 0,
+                ..Default::default()
+            })
+            .build()
+            .expect("local HTTP S3 SDK client"),
+    );
+    let control = TestControl::default();
+    let filesystem = open_with_control(config, store, control.clone()).expect("facade");
+    common::http_support::run_http_scenario(
+        "IfMatch ownership HEAD failure",
+        server,
+        || {},
+        async move {
+            let mut operation = filesystem
+                .begin_write_all(
+                    Path::parse_literal("key").expect("path"),
+                    b"must not be sent".to_vec(),
+                    WriteOptions::default()
+                        .with_disposition(WriteDisposition::CreateOrReplace)
+                        .with_precondition(WritePrecondition::IfMatch(ResourceVersion::new(
+                            "expected-etag",
+                        ))),
+                )
+                .expect("conditional operation");
+            let failure = operation.execute().await.expect_err("HEAD failure");
+            assert_eq!(failure.state(), WriteFailureState::NotPublished);
+            assert_eq!(
+                control.put_calls(),
+                0,
+                "HEAD failure precedes PUT commitment"
+            );
+            Ok(())
+        },
+    )
+    .await
+    .expect("HEAD failure does not dispatch PUT");
+}
+
+async fn read_complete_http_request(
+    socket: &mut tokio::net::TcpStream,
+) -> (String, Option<String>) {
     let mut request = Vec::new();
     let mut chunk = [0; 4096];
     loop {
@@ -295,7 +514,11 @@ async fn read_complete_http_request(socket: &mut tokio::net::TcpStream) -> Strin
             .expect("valid content length")
             .unwrap_or(0);
         if request.len() >= boundary + 4 + content_length {
-            return headers;
+            let body = (content_length > 0).then(|| {
+                String::from_utf8(request[boundary + 4..boundary + 4 + content_length].to_vec())
+                    .expect("UTF-8 HTTP request body")
+            });
+            return (headers, body);
         }
     }
 }
@@ -324,7 +547,15 @@ async fn test_rejected_same_key_create_does_not_settle_prior_confirmed_request()
     drop(first_execution);
     assert_eq!(fixture.control.created_keys(), vec![key.to_string()]);
     assert_eq!(
-        fixture.store.get(&key).await.unwrap().bytes().await.unwrap().as_ref(),
+        fixture
+            .store
+            .get(&key)
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap()
+            .as_ref(),
         b"first",
         "independent SDK read confirms the first request's stored content"
     );
@@ -353,7 +584,9 @@ async fn test_rejected_same_key_create_does_not_settle_prior_confirmed_request()
 
 #[tokio::test]
 async fn test_http_put_without_ack_reports_deadline_and_reaps_server() {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("listener");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("listener");
     let address = listener.local_addr().expect("address");
     let (request_received_tx, request_received_rx) = tokio::sync::oneshot::channel();
     let server = tokio::spawn(async move {
@@ -535,7 +768,10 @@ async fn test_scenario_error_preserves_release_panic_and_server_reap() {
     .await;
     let error = result.expect_err("scenario error remains a failure");
     assert!(error.contains("scenario primary cause"), "{error}");
-    assert!(error.contains("release gate panicked: release gate cause"), "{error}");
+    assert!(
+        error.contains("release gate panicked: release gate cause"),
+        "{error}"
+    );
     assert!(error.contains("server task reaped"), "{error}");
 }
 
@@ -545,17 +781,18 @@ async fn test_server_panic_preserves_release_panic_and_reports_terminal_state() 
     let diagnostics = Arc::new(std::sync::Mutex::new(Vec::new()));
     let recorded = Arc::clone(&diagnostics);
     let server = tokio::spawn(async { panic!("server primary cause") });
-    let result = std::panic::AssertUnwindSafe(common::http_support::run_http_scenario_until_reporting(
-        "server and release faults",
-        server,
-        || panic!("release secondary cause"),
-        async { Ok(()) },
-        std::future::pending::<()>(),
-        "controlled deadline",
-        move |diagnostic| recorded.lock().unwrap().push(diagnostic),
-    ))
-    .catch_unwind()
-    .await;
+    let result =
+        std::panic::AssertUnwindSafe(common::http_support::run_http_scenario_until_reporting(
+            "server and release faults",
+            server,
+            || panic!("release secondary cause"),
+            async { Ok(()) },
+            std::future::pending::<()>(),
+            "controlled deadline",
+            move |diagnostic| recorded.lock().unwrap().push(diagnostic),
+        ))
+        .catch_unwind()
+        .await;
     let panic = result.expect_err("server task panic must remain primary");
     assert!(
         panic
@@ -566,9 +803,18 @@ async fn test_server_panic_preserves_release_panic_and_reports_terminal_state() 
                 .is_some_and(|message| message.contains("server primary cause"))
     );
     let diagnostics = diagnostics.lock().unwrap().join("\n");
-    assert!(diagnostics.contains("server primary cause"), "{diagnostics}");
-    assert!(diagnostics.contains("release secondary cause"), "{diagnostics}");
-    assert!(diagnostics.contains("server task terminated"), "{diagnostics}");
+    assert!(
+        diagnostics.contains("server primary cause"),
+        "{diagnostics}"
+    );
+    assert!(
+        diagnostics.contains("release secondary cause"),
+        "{diagnostics}"
+    );
+    assert!(
+        diagnostics.contains("server task terminated"),
+        "{diagnostics}"
+    );
 }
 
 #[tokio::test]
