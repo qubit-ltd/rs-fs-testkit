@@ -892,7 +892,7 @@ async fn test_pending_create_missing_and_marker_mismatch_are_distinct_and_remain
 }
 
 #[tokio::test]
-async fn test_if_match_does_not_reapply_confirmed_marker_to_same_etag_external_object() {
+async fn test_if_match_reapplies_confirmed_marker_after_same_etag_replacement() {
     use object_store::Attribute;
     use object_store::GetOptions;
     use qubit_fs::metadata::ResourceVersion;
@@ -914,6 +914,13 @@ async fn test_if_match_does_not_reapply_confirmed_marker_to_same_etag_external_o
         .unwrap();
     create.execute().await.unwrap();
     assert!(fixture.control.created_keys().contains(&key.to_string()));
+    let confirmed_marker = fixture
+        .control
+        .attributes_for_write(&key.to_string(), None)
+        .get(&Attribute::Metadata("qubit-fixture-create-id".into()))
+        .expect("confirmed create marker")
+        .as_ref()
+        .to_owned();
 
     fixture
         .store
@@ -965,20 +972,20 @@ async fn test_if_match_does_not_reapply_confirmed_marker_to_same_etag_external_o
         )
         .await
         .unwrap();
-    assert!(
+    assert_eq!(
         updated
             .attributes
             .get(&Attribute::Metadata("qubit-fixture-create-id".into()))
-            .is_none(),
-        "the confirmed marker does not transfer to an object with a different observed marker"
+            .map(|value| value.as_ref()),
+        Some(confirmed_marker.as_str()),
+        "confirmed exact-key ownership preserves its marker without an ownership HEAD"
     );
-    let error = fixture
+    fixture
         .teardown()
         .await
-        .expect_err("replacement no longer proves fixture ownership");
-    assert!(error.to_string().contains("verify create ownership"));
-    assert!(fixture.delete_attempts().is_empty());
-    assert!(exists(&fixture.store, &key).await);
+        .expect("confirmed marker preserves exact-key teardown ownership");
+    assert_eq!(fixture.delete_attempts(), vec![key.clone()]);
+    assert!(!exists(&fixture.store, &key).await);
 }
 
 #[tokio::test]

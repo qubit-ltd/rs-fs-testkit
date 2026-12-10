@@ -308,6 +308,28 @@ impl TestControl {
             .unwrap_or_default()
     }
 
+    /// Returns the strongest current create evidence for an exact update key.
+    ///
+    /// # Parameters
+    ///
+    /// * `key` — exact SDK key being conditionally updated.
+    ///
+    /// # Returns
+    ///
+    /// The confirmed marker, if present, and whether an unresolved create
+    /// request is recorded for the key. Confirmed ownership takes precedence.
+    pub(crate) fn create_provenance_for_update(&self, key: &str) -> (Option<String>, bool) {
+        let ledger = self.0.create_ledger.lock().expect("create ledger");
+        if let Some(marker) = ledger.created_keys.get(key) {
+            return (Some(marker.clone()), false);
+        }
+        let pending = ledger
+            .pending_creates
+            .values()
+            .any(|(pending_key, _)| pending_key == key);
+        (None, pending)
+    }
+
     /// Checks whether an exact key and marker have confirmed or pending
     /// create provenance.
     ///

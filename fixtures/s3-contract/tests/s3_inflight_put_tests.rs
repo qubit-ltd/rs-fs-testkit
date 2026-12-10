@@ -427,6 +427,7 @@ async fn test_if_match_head_failure_is_not_counted_as_put() {
             .expect("local HTTP S3 SDK client"),
     );
     let control = TestControl::default();
+    control.begin_create("if-match-head-failure/key".into());
     let filesystem = open_with_control(config, store, control.clone()).expect("facade");
     common::http_support::run_http_scenario("IfMatch ownership HEAD failure", server, || {}, async move {
         let mut operation = filesystem
@@ -445,6 +446,161 @@ async fn test_if_match_head_failure_is_not_counted_as_put() {
     })
     .await
     .expect("HEAD failure does not dispatch PUT");
+}
+
+#[tokio::test]
+async fn test_if_match_external_object_does_not_issue_ownership_head() {
+    use qubit_fs::metadata::ResourceVersion;
+    use qubit_fs::write::WriteOptions;
+    use qubit_fs::write::WritePrecondition;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("local listener");
+    let address = listener.local_addr().expect("listener address");
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.expect("conditional PUT");
+        let (request, _) = read_complete_http_request(&mut socket).await;
+        assert!(request.starts_with("put "), "external update must not HEAD: {request}");
+        socket
+            .write_all(b"HTTP/1.1 200 OK\r\nETag: \"updated\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .await
+            .expect("conditional PUT response");
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(100), listener.accept())
+                .await
+                .is_err(),
+            "external update must send no ownership HEAD"
+        );
+    });
+    let config = local_http_config(address, "external-if-match");
+    let store = local_http_store(&config);
+    let filesystem = open_with_control(config, store, TestControl::default()).expect("facade");
+
+    common::http_support::run_http_scenario("external IfMatch update without HEAD", server, || {}, async move {
+        let mut operation = filesystem
+            .begin_write_all(
+                Path::parse_literal("key").expect("path"),
+                b"replacement".to_vec(),
+                WriteOptions::default()
+                    .with_disposition(WriteDisposition::CreateOrReplace)
+                    .with_precondition(WritePrecondition::IfMatch(ResourceVersion::new("external-etag"))),
+            )
+            .expect("conditional operation");
+        operation.execute().await.expect("external IfMatch update");
+        Ok(())
+    })
+    .await
+    .expect("external IfMatch update sends only the conditional PUT");
+}
+
+#[tokio::test]
+async fn test_if_match_confirmed_owned_object_does_not_issue_ownership_head() {
+    use qubit_fs::metadata::ResourceVersion;
+    use qubit_fs::write::WriteOptions;
+    use qubit_fs::write::WritePrecondition;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("local listener");
+    let address = listener.local_addr().expect("listener address");
+    let server = tokio::spawn(async move {
+        let (mut create_socket, _) = listener.accept().await.expect("create PUT");
+        let (create_request, _) = read_complete_http_request(&mut create_socket).await;
+        assert!(create_request.starts_with("put "), "create request: {create_request}");
+        let marker = create_request
+            .lines()
+            .find_map(|line| line.strip_prefix("x-amz-meta-qubit-fixture-create-id: "))
+            .expect("create marker")
+            .to_owned();
+        create_socket
+            .write_all(b"HTTP/1.1 200 OK\r\nETag: \"initial\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .await
+            .expect("create response");
+
+        let (mut update_socket, _) = listener.accept().await.expect("conditional update PUT");
+        let (update_request, _) = read_complete_http_request(&mut update_socket).await;
+        assert!(
+            update_request.starts_with("put "),
+            "confirmed update must not HEAD: {update_request}"
+        );
+        assert!(
+            update_request.contains(&format!("x-amz-meta-qubit-fixture-create-id: {marker}")),
+            "confirmed marker must be preserved on update: {update_request}"
+        );
+        update_socket
+            .write_all(b"HTTP/1.1 200 OK\r\nETag: \"updated\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .await
+            .expect("update response");
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(100), listener.accept())
+                .await
+                .is_err(),
+            "confirmed update must send no ownership HEAD"
+        );
+    });
+    let config = local_http_config(address, "confirmed-if-match");
+    let store = local_http_store(&config);
+    let control = TestControl::default();
+    let filesystem = open_with_control(config, store, control).expect("facade");
+
+    common::http_support::run_http_scenario("confirmed IfMatch update without HEAD", server, || {}, async move {
+        let path = Path::parse_literal("key").expect("path");
+        let mut create = filesystem
+            .begin_write_all(
+                path.clone(),
+                b"initial".to_vec(),
+                WriteOptions::default().with_disposition(WriteDisposition::CreateNew),
+            )
+            .expect("create operation");
+        create.execute().await.expect("confirmed create");
+
+        let mut update = filesystem
+            .begin_write_all(
+                path,
+                b"replacement".to_vec(),
+                WriteOptions::default()
+                    .with_disposition(WriteDisposition::CreateOrReplace)
+                    .with_precondition(WritePrecondition::IfMatch(ResourceVersion::new("initial"))),
+            )
+            .expect("conditional operation");
+        update.execute().await.expect("confirmed-owned IfMatch update");
+        Ok(())
+    })
+    .await
+    .expect("confirmed-owned update preserves its marker and sends only PUTs");
+}
+
+/// Builds the local HTTP endpoint settings used by SDK request boundary tests.
+fn local_http_config(address: std::net::SocketAddr, prefix: &str) -> S3ContractConfig {
+    S3ContractConfig {
+        endpoint: format!("http://{address}"),
+        bucket: "fixture".into(),
+        region: "test-region".into(),
+        access_key_id: "test".into(),
+        secret_access_key: "test".into(),
+        prefix: prefix.into(),
+        allow_http: true,
+    }
+}
+
+/// Builds a local S3 SDK client without retrying failed test requests.
+fn local_http_store(config: &S3ContractConfig) -> Arc<dyn ObjectStore> {
+    Arc::new(
+        object_store::aws::AmazonS3Builder::new()
+            .with_endpoint(&config.endpoint)
+            .with_allow_http(true)
+            .with_bucket_name(&config.bucket)
+            .with_region(&config.region)
+            .with_access_key_id(&config.access_key_id)
+            .with_secret_access_key(&config.secret_access_key)
+            .with_retry(object_store::RetryConfig {
+                max_retries: 0,
+                ..Default::default()
+            })
+            .build()
+            .expect("local HTTP S3 SDK client"),
+    )
 }
 
 async fn read_complete_http_request(socket: &mut tokio::net::TcpStream) -> (String, Option<String>) {
