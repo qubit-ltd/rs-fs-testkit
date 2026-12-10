@@ -391,6 +391,10 @@ async fn test_if_match_head_failure_is_not_counted_as_put() {
         let (mut socket, _) = listener.accept().await.expect("conditional HEAD");
         let (request, _) = read_complete_http_request(&mut socket).await;
         assert!(request.starts_with("head "), "{request}");
+        assert!(
+            request.contains("if-match: expected-etag"),
+            "conditional HEAD: {request}"
+        );
         socket
             .write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
             .await

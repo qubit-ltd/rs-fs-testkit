@@ -264,6 +264,7 @@ impl AsyncFileWriteSession for S3WriteSession {
                             &this.key,
                             object_store::GetOptions {
                                 head: true,
+                                if_match: expected.map(str::to_owned),
                                 ..Default::default()
                             },
                         )
