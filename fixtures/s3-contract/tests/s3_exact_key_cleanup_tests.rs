@@ -74,10 +74,7 @@ async fn respond_owned_head(socket: &mut tokio::net::TcpStream, marker: &str) {
     .await;
 }
 
-fn local_s3_config(
-    address: std::net::SocketAddr,
-    prefix: &str,
-) -> qubit_fs_s3_contract::S3ContractConfig {
+fn local_s3_config(address: std::net::SocketAddr, prefix: &str) -> qubit_fs_s3_contract::S3ContractConfig {
     qubit_fs_s3_contract::S3ContractConfig {
         endpoint: format!("http://{address}"),
         bucket: "fixture".into(),
@@ -108,10 +105,7 @@ fn local_s3_store(config: &qubit_fs_s3_contract::S3ContractConfig) -> Arc<dyn Ob
 }
 
 async fn put(store: &dyn ObjectStore, key: &Path) {
-    store
-        .put(key, Bytes::from_static(b"owned").into())
-        .await
-        .unwrap();
+    store.put(key, Bytes::from_static(b"owned").into()).await.unwrap();
 }
 
 async fn exists(store: &dyn ObjectStore, key: &Path) -> bool {
@@ -128,8 +122,7 @@ async fn test_successful_verification_cleans_owned_keys_and_keeps_sentinel() {
     }
 
     let (outcome, errors) =
-        common::exact_key_cleanup::run_with_exact_key_cleanup(&store, &owned, async { Ok(()) })
-            .await;
+        common::exact_key_cleanup::run_with_exact_key_cleanup(&store, &owned, async { Ok(()) }).await;
     assert!(outcome.is_ok_and(|result| result.is_ok()));
     assert!(errors.is_empty());
     for key in &owned {
@@ -176,23 +169,14 @@ async fn test_cancelled_create_from_second_fixture_does_not_claim_first_fixture_
     // fixture's matching key for evidence owned by this request.
     let _second_request = second.control.begin_create(key.to_string());
     let teardown = second.teardown().await;
-    assert!(
-        teardown.is_err(),
-        "unresolved rejected create remains reported"
-    );
+    assert!(teardown.is_err(), "unresolved rejected create remains reported");
     assert!(
         second.delete_attempts().is_empty(),
         "second fixture must not delete the key"
     );
-    assert!(
-        exists(store.as_ref(), &key).await,
-        "first fixture's object must remain"
-    );
+    assert!(exists(store.as_ref(), &key).await, "first fixture's object must remain");
 
-    first
-        .teardown()
-        .await
-        .expect("first fixture owns its object");
+    first.teardown().await.expect("first fixture owns its object");
     assert!(
         !exists(store.as_ref(), &key).await,
         "first fixture can clean up its own object"
@@ -336,12 +320,7 @@ async fn test_successful_verification_with_cleanup_failure_fails() {
     .catch_unwind()
     .await
     .expect_err("cleanup failure must fail successful verification");
-    assert!(
-        panic
-            .downcast_ref::<String>()
-            .unwrap()
-            .contains("owned/fail-delete")
-    );
+    assert!(panic.downcast_ref::<String>().unwrap().contains("owned/fail-delete"));
 }
 
 #[tokio::test]
@@ -460,18 +439,10 @@ async fn test_real_fixture_teardown_retries_only_definitely_unsent_delete() {
         .await
         .expect_err("injected deletion must be reported");
     assert!(first.to_string().contains("delete teardown-retry/retry"));
-    assert!(
-        first
-            .to_string()
-            .contains("injected exact-key delete failure")
-    );
+    assert!(first.to_string().contains("injected exact-key delete failure"));
     let source = std::error::Error::source(&first).expect("aggregate cleanup source");
     let sdk_source = std::error::Error::source(source).expect("original SDK error source");
-    assert!(
-        sdk_source
-            .to_string()
-            .contains("injected exact-key delete failure")
-    );
+    assert!(sdk_source.to_string().contains("injected exact-key delete failure"));
     assert!(!exists(&fixture.store, &cleaned).await);
     assert!(exists(&fixture.store, &retry).await);
 
@@ -487,18 +458,12 @@ async fn test_real_fixture_teardown_retries_only_definitely_unsent_delete() {
         )
         .await
         .unwrap();
-    fixture
-        .teardown()
-        .await
-        .expect("known unsent deletion retries");
+    fixture.teardown().await.expect("known unsent deletion retries");
 
     let attempts = fixture.delete_attempts();
     assert_eq!(attempts.len(), 3);
     assert_eq!(
-        attempts[..2]
-            .iter()
-            .cloned()
-            .collect::<std::collections::HashSet<_>>(),
+        attempts[..2].iter().cloned().collect::<std::collections::HashSet<_>>(),
         std::collections::HashSet::from([cleaned.clone(), retry.clone()])
     );
     assert_eq!(attempts[2], retry, "only the definitely unsent key retries");
@@ -670,12 +635,9 @@ async fn test_ambiguous_delete_keeps_original_source_when_old_marker_remains() {
             Bytes::from_static(b"old object still present").into(),
             object_store::PutOptions {
                 mode: object_store::PutMode::Overwrite,
-                attributes: [(
-                    Attribute::Metadata("qubit-fixture-create-id".into()),
-                    marker,
-                )]
-                .into_iter()
-                .collect(),
+                attributes: [(Attribute::Metadata("qubit-fixture-create-id".into()), marker)]
+                    .into_iter()
+                    .collect(),
                 ..Default::default()
             },
         )
@@ -686,11 +648,7 @@ async fn test_ambiguous_delete_keeps_original_source_when_old_marker_remains() {
         .teardown()
         .await
         .expect_err("a matching old marker must remain unresolved without retry");
-    assert!(
-        pending
-            .to_string()
-            .contains("ambiguous-delete-old-object/key")
-    );
+    assert!(pending.to_string().contains("ambiguous-delete-old-object/key"));
     assert!(
         pending
             .to_string()
@@ -729,9 +687,7 @@ async fn test_fixture_teardown_aggregates_pending_create_and_delete_failures() {
             .unwrap();
         write.execute().await.unwrap();
     }
-    let request_id = fixture
-        .control
-        .begin_create("aggregate-cleanup/unresolved".into());
+    let request_id = fixture.control.begin_create("aggregate-cleanup/unresolved".into());
     fixture.fail_delete_once(failed.clone());
     fixture.fail_delete_once(failed_again.clone());
 
@@ -745,16 +701,8 @@ async fn test_fixture_teardown_aggregates_pending_create_and_delete_failures() {
             .contains("resolve create ownership (object missing) aggregate-cleanup/unresolved")
     );
     assert!(error.to_string().contains("delete aggregate-cleanup/fail"));
-    assert!(
-        error
-            .to_string()
-            .contains("delete aggregate-cleanup/fail-again")
-    );
-    assert!(
-        error
-            .to_string()
-            .contains("injected exact-key delete failure")
-    );
+    assert!(error.to_string().contains("delete aggregate-cleanup/fail-again"));
+    assert!(error.to_string().contains("injected exact-key delete failure"));
     let aggregate = std::error::Error::source(&error)
         .and_then(|source| source.downcast_ref::<common::fixture::CleanupFailures>())
         .expect("cleanup aggregate source type");
@@ -767,11 +715,7 @@ async fn test_fixture_teardown_aggregates_pending_create_and_delete_failures() {
     assert!(
         sources
             .iter()
-            .filter(|source| {
-                source
-                    .to_string()
-                    .contains("injected exact-key delete failure")
-            })
+            .filter(|source| { source.to_string().contains("injected exact-key delete failure") })
             .count()
             == 2
     );
@@ -805,10 +749,7 @@ async fn test_fixture_teardown_retains_object_when_create_marker_is_missing_or_m
     use qubit_fs::write::WriteOptions;
     use qubit_fs_testkit::AsyncFileSystemFixture;
 
-    for (prefix, marker) in [
-        ("missing-marker", None),
-        ("mismatched-marker", Some("other")),
-    ] {
+    for (prefix, marker) in [("missing-marker", None), ("mismatched-marker", Some("other"))] {
         let fixture = common::Fixture::memory(prefix);
         let key = Path::from(format!("{prefix}/key"));
         let mut write = fixture
@@ -852,15 +793,7 @@ async fn test_fixture_teardown_retains_object_when_create_marker_is_missing_or_m
         assert!(error.to_string().contains("verify create ownership"));
         assert_eq!(fixture.delete_attempts().len(), 0);
         assert_eq!(
-            fixture
-                .store
-                .get(&key)
-                .await
-                .unwrap()
-                .bytes()
-                .await
-                .unwrap()
-                .as_ref(),
+            fixture.store.get(&key).await.unwrap().bytes().await.unwrap().as_ref(),
             b"replacement"
         );
     }
@@ -888,10 +821,7 @@ async fn test_teardown_reconciles_head_proven_pending_create_once() {
         .unwrap();
     fixture.path("key").unwrap();
 
-    fixture
-        .teardown()
-        .await
-        .expect("HEAD proves this request owns the key");
+    fixture.teardown().await.expect("HEAD proves this request owns the key");
     fixture
         .teardown()
         .await
@@ -956,11 +886,7 @@ async fn test_pending_create_missing_and_marker_mismatch_are_distinct_and_remain
             let aggregate = std::error::Error::source(&error)
                 .and_then(|source| source.downcast_ref::<common::fixture::CleanupFailures>())
                 .expect("cleanup source aggregate");
-            assert_eq!(
-                aggregate.sources().count(),
-                1,
-                "NotFound source is preserved"
-            );
+            assert_eq!(aggregate.sources().count(), 1, "NotFound source is preserved");
         }
     }
 }
@@ -996,12 +922,9 @@ async fn test_if_match_does_not_reapply_confirmed_marker_to_same_etag_external_o
             Bytes::from_static(b"external replacement").into(),
             object_store::PutOptions {
                 mode: object_store::PutMode::Overwrite,
-                attributes: [(
-                    Attribute::Metadata("qubit-fixture-create-id".into()),
-                    "external-marker",
-                )]
-                .into_iter()
-                .collect(),
+                attributes: [(Attribute::Metadata("qubit-fixture-create-id".into()), "external-marker")]
+                    .into_iter()
+                    .collect(),
                 ..Default::default()
             },
         )
@@ -1132,12 +1055,7 @@ async fn test_if_match_does_not_reapply_arbitrary_marker_from_pending_key() {
             .is_none(),
         "a pending key alone does not prove an arbitrary marker"
     );
-    assert!(
-        fixture
-            .control
-            .pending_create_keys()
-            .contains(&key.to_string())
-    );
+    assert!(fixture.control.pending_create_keys().contains(&key.to_string()));
     let error = fixture
         .teardown()
         .await
@@ -1179,9 +1097,7 @@ async fn test_if_match_reads_pending_create_marker_and_keeps_other_object_unowne
             b"after".to_vec(),
             WriteOptions::default()
                 .with_disposition(WriteDisposition::CreateOrReplace)
-                .with_precondition(WritePrecondition::IfMatch(ResourceVersion::new(
-                    etag.clone(),
-                ))),
+                .with_precondition(WritePrecondition::IfMatch(ResourceVersion::new(etag.clone()))),
         )
         .unwrap();
     update.execute().await.expect("matching ETag update");
@@ -1201,23 +1117,14 @@ async fn test_if_match_reads_pending_create_marker_and_keeps_other_object_unowne
             b"must not replace".to_vec(),
             WriteOptions::default()
                 .with_disposition(WriteDisposition::CreateOrReplace)
-                .with_precondition(WritePrecondition::IfMatch(ResourceVersion::new(
-                    "wrong-etag",
-                ))),
+                .with_precondition(WritePrecondition::IfMatch(ResourceVersion::new("wrong-etag"))),
         )
         .unwrap();
     assert!(wrong_etag.execute().await.is_err());
-    assert_eq!(
-        fixture.control.put_calls(),
-        2,
-        "conditional PUT was committed to SDK"
-    );
+    assert_eq!(fixture.control.put_calls(), 2, "conditional PUT was committed to SDK");
     assert!(fixture.store.head(&other_key).await.is_ok());
 
-    fixture
-        .teardown()
-        .await
-        .expect("pending object marker remains owned");
+    fixture.teardown().await.expect("pending object marker remains owned");
     assert_eq!(fixture.delete_attempts(), vec![key.clone()]);
     assert!(exists(&fixture.store, &other_key).await);
 }
@@ -1274,10 +1181,7 @@ async fn test_if_match_confirmed_owned_object_retains_marker_for_exact_teardown(
                 .with_precondition(WritePrecondition::IfMatch(ResourceVersion::new(etag))),
         )
         .unwrap();
-    update
-        .execute()
-        .await
-        .expect("confirmed-owned IfMatch update");
+    update.execute().await.expect("confirmed-owned IfMatch update");
 
     let updated = fixture.store.get(&key).await.unwrap();
     assert_eq!(updated.bytes().await.unwrap().as_ref(), b"after update");
@@ -1378,22 +1282,24 @@ async fn test_sdk_delete_error_preserves_object_source_and_does_not_retry_delete
             if request.starts_with("put ") {
                 marker = marker_from_put(&request);
                 object_present = true;
-                respond(&mut socket, b"HTTP/1.1 200 OK\r\nETag: \"owned\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+                respond(
+                    &mut socket,
+                    b"HTTP/1.1 200 OK\r\nETag: \"owned\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .await;
             } else if request.starts_with("head ") {
                 assert!(object_present, "independent HEAD observes the old object");
                 head_count += 1;
                 respond_owned_head(&mut socket, &marker).await;
             } else if request.starts_with("post ") && request.contains("?delete") {
-                assert!(
-                    body.contains("<Key>sdk-delete-error/key</Key>"),
-                    "DELETE body: {body}"
-                );
-                assert!(
-                    object_present,
-                    "failed DELETE leaves the old object present"
-                );
+                assert!(body.contains("<Key>sdk-delete-error/key</Key>"), "DELETE body: {body}");
+                assert!(object_present, "failed DELETE leaves the old object present");
                 delete_count += 1;
-                respond(&mut socket, b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+                respond(
+                    &mut socket,
+                    b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .await;
             } else {
                 panic!("unexpected SDK request: {request}");
             }
@@ -1418,10 +1324,7 @@ async fn test_sdk_delete_error_preserves_object_source_and_does_not_retry_delete
         server,
         || {},
         async move {
-            let first = fixture
-                .teardown()
-                .await
-                .expect_err("SDK DELETE 503 must fail teardown");
+            let first = fixture.teardown().await.expect_err("SDK DELETE 503 must fail teardown");
             assert!(first.to_string().contains("delete sdk-delete-error/key"));
             let first_sources = std::error::Error::source(&first)
                 .and_then(|source| source.downcast_ref::<common::fixture::CleanupFailures>())
@@ -1446,20 +1349,13 @@ async fn test_sdk_delete_error_preserves_object_source_and_does_not_retry_delete
                 .collect::<Vec<_>>();
             assert_eq!(retry_sources.len(), 1);
             assert!(retry_sources[0].contains("503"), "{}", retry_sources[0]);
-            assert_eq!(
-                fixture.delete_attempts().len(),
-                1,
-                "retry cannot repeat DELETE"
-            );
+            assert_eq!(fixture.delete_attempts().len(), 1, "retry cannot repeat DELETE");
             let (head_count, delete_count, object_present) = observations_rx
                 .await
                 .map_err(|error| format!("mock server observations missing: {error}"))?;
             assert_eq!(head_count, 2, "ownership and retry use independent HEADs");
             assert_eq!(delete_count, 1);
-            assert!(
-                object_present,
-                "failed SDK DELETE leaves old object present"
-            );
+            assert!(object_present, "failed SDK DELETE leaves old object present");
             Ok(())
         },
     )
@@ -1487,7 +1383,11 @@ async fn test_cancelled_sdk_delete_is_observed_without_resending_request() {
             if request.starts_with("put ") {
                 marker = marker_from_put(&request);
                 object_present = true;
-                respond(&mut socket, b"HTTP/1.1 200 OK\r\nETag: \"owned\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+                respond(
+                    &mut socket,
+                    b"HTTP/1.1 200 OK\r\nETag: \"owned\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .await;
             } else if request.starts_with("head ") {
                 assert!(object_present, "independent HEAD sees the unchanged object");
                 head_count += 1;
@@ -1497,18 +1397,16 @@ async fn test_cancelled_sdk_delete_is_observed_without_resending_request() {
                 }
                 break;
             } else if request.starts_with("post ") && request.contains("?delete") {
-                assert!(
-                    body.contains("<Key>sdk-delete-cancel/key</Key>"),
-                    "DELETE body: {body}"
-                );
+                assert!(body.contains("<Key>sdk-delete-cancel/key</Key>"), "DELETE body: {body}");
                 delete_count += 1;
                 delete_seen_tx
                     .take()
                     .expect("only one DELETE request")
                     .send(())
                     .expect("test awaits confirmed DELETE request");
-                // The remote object remains present and the response is withheld.
-                // Dropping teardown cancels only the client future.
+                // The remote object remains present and the response is
+                // withheld. Dropping teardown cancels only the
+                // client future.
             } else {
                 panic!("unexpected SDK request: {request}");
             }
@@ -1528,33 +1426,32 @@ async fn test_cancelled_sdk_delete_is_observed_without_resending_request() {
         qubit_fs_testkit::FixtureSupport::Supported(_)
     ));
 
-    common::http_support::run_http_scenario(
-        "cancelled SDK DELETE request",
-        server,
-        || {},
-        async move {
-            let mut teardown = Box::pin(fixture.teardown());
-            tokio::select! {
-                result = &mut teardown => return Err(format!("teardown completed before DELETE response: {result:?}")),
-                seen = delete_seen_rx => seen.map_err(|error| format!("DELETE request was not observed: {error}"))?,
-            }
-            drop(teardown);
+    common::http_support::run_http_scenario("cancelled SDK DELETE request", server, || {}, async move {
+        let mut teardown = Box::pin(fixture.teardown());
+        tokio::select! {
+            result = &mut teardown => return Err(format!("teardown completed before DELETE response: {result:?}")),
+            seen = delete_seen_rx => seen.map_err(|error| format!("DELETE request was not observed: {error}"))?,
+        }
+        drop(teardown);
 
-            let error = fixture
-                .teardown()
-                .await
-                .expect_err("cancellation must retain unresolved delete state");
-            assert!(error.to_string().contains("delete outcome unresolved after cancellation"));
-            assert_eq!(fixture.delete_attempts().len(), 1, "cancelled DELETE cannot be resent");
-            let (head_count, delete_count, object_present) = observations_rx
-                .await
-                .map_err(|error| format!("mock server observations missing: {error}"))?;
-            assert_eq!(head_count, 2, "ownership check and cancellation observation");
-            assert_eq!(delete_count, 1);
-            assert!(object_present, "withheld response leaves the mock object present");
-            Ok(())
-        },
-    )
+        let error = fixture
+            .teardown()
+            .await
+            .expect_err("cancellation must retain unresolved delete state");
+        assert!(
+            error
+                .to_string()
+                .contains("delete outcome unresolved after cancellation")
+        );
+        assert_eq!(fixture.delete_attempts().len(), 1, "cancelled DELETE cannot be resent");
+        let (head_count, delete_count, object_present) = observations_rx
+            .await
+            .map_err(|error| format!("mock server observations missing: {error}"))?;
+        assert_eq!(head_count, 2, "ownership check and cancellation observation");
+        assert_eq!(delete_count, 1);
+        assert!(object_present, "withheld response leaves the mock object present");
+        Ok(())
+    })
     .await
     .expect("cancelled SDK DELETE is observed and never repeated");
 }

@@ -45,10 +45,7 @@ async fn test_cancelled_inflight_put_remains_indeterminate_during_abort() {
             request.extend_from_slice(&chunk[..count]);
             if let Some(boundary) = request.windows(4).position(|bytes| bytes == b"\r\n\r\n") {
                 let headers = String::from_utf8_lossy(&request[..boundary]).to_ascii_lowercase();
-                assert!(
-                    headers.contains("x-amz-meta-qubit-fixture-create-id:"),
-                    "{headers}"
-                );
+                assert!(headers.contains("x-amz-meta-qubit-fixture-create-id:"), "{headers}");
                 let length: usize = headers
                     .lines()
                     .find_map(|line| line.strip_prefix("content-length:"))
@@ -167,10 +164,7 @@ async fn test_fixture_teardown_recovers_committed_put_after_response_is_lost() {
             let (mut socket, _) = listener.accept().await.expect("teardown request");
             let (request, body) = read_complete_http_request(&mut socket).await;
             if request.starts_with("head ") {
-                assert!(
-                    present,
-                    "HEAD after deletion must not claim the object exists"
-                );
+                assert!(present, "HEAD after deletion must not claim the object exists");
                 head_count += 1;
                 socket
                     .write_all(
@@ -244,49 +238,41 @@ async fn test_fixture_teardown_recovers_committed_put_after_response_is_lost() {
             WriteOptions::default().with_disposition(WriteDisposition::CreateNew),
         )
         .expect("create operation");
-    common::http_support::run_http_scenario(
-        "committed inflight PUT fixture teardown",
-        server,
-        || {},
-        async move {
-            let mut execution = Box::pin(operation.execute());
-            let request_marker = tokio::select! {
-                result = &mut execution => {
-                    return Err(format!("PUT completed before the delayed response: {result:?}"));
-                }
-                marker = put_seen_rx => {
-                    marker.map_err(|error| format!("backend PUT handshake failed: {error}"))?
-                }
-            };
-            drop(execution);
-            assert_eq!(
-                fixture.control.pending_create_keys(),
-                vec!["committed-inflight/key"]
-            );
+    common::http_support::run_http_scenario("committed inflight PUT fixture teardown", server, || {}, async move {
+        let mut execution = Box::pin(operation.execute());
+        let request_marker = tokio::select! {
+            result = &mut execution => {
+                return Err(format!("PUT completed before the delayed response: {result:?}"));
+            }
+            marker = put_seen_rx => {
+                marker.map_err(|error| format!("backend PUT handshake failed: {error}"))?
+            }
+        };
+        drop(execution);
+        assert_eq!(fixture.control.pending_create_keys(), vec!["committed-inflight/key"]);
 
-            let Some(AsyncWriterRecovery::Opened(mut writer)) = operation.take_recovery() else {
-                return Err("cancelled create remains recoverable".into());
-            };
-            assert_eq!(
-                writer.abort_async().await.expect("abort observation"),
-                WriteAbortOutcome::Indeterminate
-            );
+        let Some(AsyncWriterRecovery::Opened(mut writer)) = operation.take_recovery() else {
+            return Err("cancelled create remains recoverable".into());
+        };
+        assert_eq!(
+            writer.abort_async().await.expect("abort observation"),
+            WriteAbortOutcome::Indeterminate
+        );
 
-            fixture
-                .teardown()
-                .await
-                .map_err(|error| format!("fixture teardown failed: {error}"))?;
-            assert!(fixture.control.pending_create_keys().is_empty());
-            let (stored_marker, head_count, delete_count, present) = server_result_rx
-                .await
-                .map_err(|error| format!("mock server result missing: {error}"))?;
-            assert_eq!(stored_marker, request_marker);
-            assert_eq!(head_count, 2);
-            assert_eq!(delete_count, 1);
-            assert!(!present);
-            Ok(())
-        },
-    )
+        fixture
+            .teardown()
+            .await
+            .map_err(|error| format!("fixture teardown failed: {error}"))?;
+        assert!(fixture.control.pending_create_keys().is_empty());
+        let (stored_marker, head_count, delete_count, present) = server_result_rx
+            .await
+            .map_err(|error| format!("mock server result missing: {error}"))?;
+        assert_eq!(stored_marker, request_marker);
+        assert_eq!(head_count, 2);
+        assert_eq!(delete_count, 1);
+        assert!(!present);
+        Ok(())
+    })
     .await
     .expect("inflight PUT teardown completed and server assertions passed");
 }
@@ -354,57 +340,37 @@ async fn test_pending_create_head_failure_preserves_sdk_source_and_never_deletes
             .expect("local HTTP S3 SDK client"),
     );
     let fixture = common::Fixture::new(config, store);
-    fixture
-        .control
-        .begin_create("head-observation/pending".into());
-    fixture
-        .control
-        .begin_create("head-observation/other".into());
+    fixture.control.begin_create("head-observation/pending".into());
+    fixture.control.begin_create("head-observation/other".into());
 
-    common::http_support::run_http_scenario(
-        "pending create ownership HEAD failure",
-        server,
-        || {},
-        async move {
-            let error = fixture
-                .teardown()
-                .await
-                .expect_err("HEAD failures for both pending keys aggregate");
-            assert!(
-                error
-                    .to_string()
-                    .contains("observe pending create ownership head-observation/pending")
-            );
-            assert!(
-                error
-                    .to_string()
-                    .contains("observe pending create ownership head-observation/other")
-            );
-            let aggregate = std::error::Error::source(&error)
-                .and_then(|source| source.downcast_ref::<common::fixture::CleanupFailures>())
-                .expect("cleanup failure aggregate");
-            let sources = aggregate
-                .sources()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>();
-            assert_eq!(
-                sources.len(),
-                2,
-                "both original SDK errors remain inspectable"
-            );
-            assert!(
-                sources
-                    .iter()
-                    .all(|source| source.contains("503 Service Unavailable"))
-            );
-            assert_eq!(fixture.control.pending_create_keys().len(), 2);
-            assert!(
-                fixture.delete_attempts().is_empty(),
-                "unknown ownership is never deleted"
-            );
-            Ok(())
-        },
-    )
+    common::http_support::run_http_scenario("pending create ownership HEAD failure", server, || {}, async move {
+        let error = fixture
+            .teardown()
+            .await
+            .expect_err("HEAD failures for both pending keys aggregate");
+        assert!(
+            error
+                .to_string()
+                .contains("observe pending create ownership head-observation/pending")
+        );
+        assert!(
+            error
+                .to_string()
+                .contains("observe pending create ownership head-observation/other")
+        );
+        let aggregate = std::error::Error::source(&error)
+            .and_then(|source| source.downcast_ref::<common::fixture::CleanupFailures>())
+            .expect("cleanup failure aggregate");
+        let sources = aggregate.sources().map(ToString::to_string).collect::<Vec<_>>();
+        assert_eq!(sources.len(), 2, "both original SDK errors remain inspectable");
+        assert!(sources.iter().all(|source| source.contains("503 Service Unavailable")));
+        assert_eq!(fixture.control.pending_create_keys().len(), 2);
+        assert!(
+            fixture.delete_attempts().is_empty(),
+            "unknown ownership is never deleted"
+        );
+        Ok(())
+    })
     .await
     .expect("SDK HEAD error retained with no unknown-key DELETE");
 }
@@ -462,39 +428,26 @@ async fn test_if_match_head_failure_is_not_counted_as_put() {
     );
     let control = TestControl::default();
     let filesystem = open_with_control(config, store, control.clone()).expect("facade");
-    common::http_support::run_http_scenario(
-        "IfMatch ownership HEAD failure",
-        server,
-        || {},
-        async move {
-            let mut operation = filesystem
-                .begin_write_all(
-                    Path::parse_literal("key").expect("path"),
-                    b"must not be sent".to_vec(),
-                    WriteOptions::default()
-                        .with_disposition(WriteDisposition::CreateOrReplace)
-                        .with_precondition(WritePrecondition::IfMatch(ResourceVersion::new(
-                            "expected-etag",
-                        ))),
-                )
-                .expect("conditional operation");
-            let failure = operation.execute().await.expect_err("HEAD failure");
-            assert_eq!(failure.state(), WriteFailureState::NotPublished);
-            assert_eq!(
-                control.put_calls(),
-                0,
-                "HEAD failure precedes PUT commitment"
-            );
-            Ok(())
-        },
-    )
+    common::http_support::run_http_scenario("IfMatch ownership HEAD failure", server, || {}, async move {
+        let mut operation = filesystem
+            .begin_write_all(
+                Path::parse_literal("key").expect("path"),
+                b"must not be sent".to_vec(),
+                WriteOptions::default()
+                    .with_disposition(WriteDisposition::CreateOrReplace)
+                    .with_precondition(WritePrecondition::IfMatch(ResourceVersion::new("expected-etag"))),
+            )
+            .expect("conditional operation");
+        let failure = operation.execute().await.expect_err("HEAD failure");
+        assert_eq!(failure.state(), WriteFailureState::NotPublished);
+        assert_eq!(control.put_calls(), 0, "HEAD failure precedes PUT commitment");
+        Ok(())
+    })
     .await
     .expect("HEAD failure does not dispatch PUT");
 }
 
-async fn read_complete_http_request(
-    socket: &mut tokio::net::TcpStream,
-) -> (String, Option<String>) {
+async fn read_complete_http_request(socket: &mut tokio::net::TcpStream) -> (String, Option<String>) {
     let mut request = Vec::new();
     let mut chunk = [0; 4096];
     loop {
@@ -547,15 +500,7 @@ async fn test_rejected_same_key_create_does_not_settle_prior_confirmed_request()
     drop(first_execution);
     assert_eq!(fixture.control.created_keys(), vec![key.to_string()]);
     assert_eq!(
-        fixture
-            .store
-            .get(&key)
-            .await
-            .unwrap()
-            .bytes()
-            .await
-            .unwrap()
-            .as_ref(),
+        fixture.store.get(&key).await.unwrap().bytes().await.unwrap().as_ref(),
         b"first",
         "independent SDK read confirms the first request's stored content"
     );
@@ -584,9 +529,7 @@ async fn test_rejected_same_key_create_does_not_settle_prior_confirmed_request()
 
 #[tokio::test]
 async fn test_http_put_without_ack_reports_deadline_and_reaps_server() {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("listener");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("listener");
     let address = listener.local_addr().expect("address");
     let (request_received_tx, request_received_rx) = tokio::sync::oneshot::channel();
     let server = tokio::spawn(async move {
@@ -768,10 +711,7 @@ async fn test_scenario_error_preserves_release_panic_and_server_reap() {
     .await;
     let error = result.expect_err("scenario error remains a failure");
     assert!(error.contains("scenario primary cause"), "{error}");
-    assert!(
-        error.contains("release gate panicked: release gate cause"),
-        "{error}"
-    );
+    assert!(error.contains("release gate panicked: release gate cause"), "{error}");
     assert!(error.contains("server task reaped"), "{error}");
 }
 
@@ -781,18 +721,17 @@ async fn test_server_panic_preserves_release_panic_and_reports_terminal_state() 
     let diagnostics = Arc::new(std::sync::Mutex::new(Vec::new()));
     let recorded = Arc::clone(&diagnostics);
     let server = tokio::spawn(async { panic!("server primary cause") });
-    let result =
-        std::panic::AssertUnwindSafe(common::http_support::run_http_scenario_until_reporting(
-            "server and release faults",
-            server,
-            || panic!("release secondary cause"),
-            async { Ok(()) },
-            std::future::pending::<()>(),
-            "controlled deadline",
-            move |diagnostic| recorded.lock().unwrap().push(diagnostic),
-        ))
-        .catch_unwind()
-        .await;
+    let result = std::panic::AssertUnwindSafe(common::http_support::run_http_scenario_until_reporting(
+        "server and release faults",
+        server,
+        || panic!("release secondary cause"),
+        async { Ok(()) },
+        std::future::pending::<()>(),
+        "controlled deadline",
+        move |diagnostic| recorded.lock().unwrap().push(diagnostic),
+    ))
+    .catch_unwind()
+    .await;
     let panic = result.expect_err("server task panic must remain primary");
     assert!(
         panic
@@ -803,18 +742,9 @@ async fn test_server_panic_preserves_release_panic_and_reports_terminal_state() 
                 .is_some_and(|message| message.contains("server primary cause"))
     );
     let diagnostics = diagnostics.lock().unwrap().join("\n");
-    assert!(
-        diagnostics.contains("server primary cause"),
-        "{diagnostics}"
-    );
-    assert!(
-        diagnostics.contains("release secondary cause"),
-        "{diagnostics}"
-    );
-    assert!(
-        diagnostics.contains("server task terminated"),
-        "{diagnostics}"
-    );
+    assert!(diagnostics.contains("server primary cause"), "{diagnostics}");
+    assert!(diagnostics.contains("release secondary cause"), "{diagnostics}");
+    assert!(diagnostics.contains("server task terminated"), "{diagnostics}");
 }
 
 #[tokio::test]

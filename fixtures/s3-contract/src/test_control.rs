@@ -89,16 +89,9 @@ impl TestControl {
 
     /// Takes the exact keys whose create requests were confirmed.
     pub fn take_created_keys(&self) -> Vec<String> {
-        std::mem::take(
-            &mut self
-                .0
-                .create_ledger
-                .lock()
-                .expect("create ledger")
-                .created_keys,
-        )
-        .into_keys()
-        .collect()
+        std::mem::take(&mut self.0.create_ledger.lock().expect("create ledger").created_keys)
+            .into_keys()
+            .collect()
     }
 
     /// Atomically snapshots confirmed and unresolved create requests for
@@ -110,9 +103,7 @@ impl TestControl {
     #[doc(hidden)]
     pub fn take_create_snapshot(&self) -> (Vec<(String, String)>, Vec<(u64, String, String)>) {
         let mut ledger = self.0.create_ledger.lock().expect("create ledger");
-        let created = std::mem::take(&mut ledger.created_keys)
-            .into_iter()
-            .collect();
+        let created = std::mem::take(&mut ledger.created_keys).into_iter().collect();
         let pending = ledger
             .pending_creates
             .iter()
@@ -167,10 +158,7 @@ impl TestControl {
     /// * `stage` — operation boundary at which the adapter should pause.
     pub fn arm(&self, stage: TestStage) {
         let mut gate = self.0.gate.lock().expect("test gate lock");
-        assert!(
-            gate.stage.is_none(),
-            "release the previous test gate before rearming"
-        );
+        assert!(gate.stage.is_none(), "release the previous test gate before rearming");
         self.0.accepted.store(0, Ordering::SeqCst);
         gate.stage = Some(stage);
         gate.reached = false;
@@ -255,9 +243,7 @@ impl TestControl {
     /// pending for teardown to report.
     pub fn begin_create(&self, key: String) -> u64 {
         let request_id = NEXT_CREATE_ID
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |next| {
-                next.checked_add(1)
-            })
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |next| next.checked_add(1))
             .expect("create request identity exhausted");
         self.0
             .create_ledger
@@ -315,12 +301,9 @@ impl TestControl {
         );
         marker
             .map(|marker| {
-                [(
-                    Attribute::Metadata("qubit-fixture-create-id".into()),
-                    marker,
-                )]
-                .into_iter()
-                .collect()
+                [(Attribute::Metadata("qubit-fixture-create-id".into()), marker)]
+                    .into_iter()
+                    .collect()
             })
             .unwrap_or_default()
     }
@@ -337,9 +320,7 @@ impl TestControl {
                 .pending_creates
                 .iter()
                 .any(|(request_id, (pending_key, pending_marker))| {
-                    pending_key == key
-                        && pending_marker == marker
-                        && request_id.to_string() == marker
+                    pending_key == key && pending_marker == marker && request_id.to_string() == marker
                 })
     }
 
@@ -353,9 +334,7 @@ impl TestControl {
         if ledger
             .pending_creates
             .get(&request_id)
-            .is_some_and(|(pending_key, pending_marker)| {
-                pending_key == key && pending_marker == marker
-            })
+            .is_some_and(|(pending_key, pending_marker)| pending_key == key && pending_marker == marker)
         {
             ledger.pending_creates.remove(&request_id);
             return true;
