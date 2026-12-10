@@ -880,6 +880,188 @@ async fn test_pending_create_missing_and_marker_mismatch_are_distinct_and_remain
 }
 
 #[tokio::test]
+async fn test_if_match_does_not_reapply_confirmed_marker_to_same_etag_external_object() {
+    use object_store::Attribute;
+    use object_store::GetOptions;
+    use qubit_fs::metadata::ResourceVersion;
+    use qubit_fs::write::WriteDisposition;
+    use qubit_fs::write::WriteOptions;
+    use qubit_fs::write::WritePrecondition;
+    use qubit_fs_testkit::AsyncFileSystemFixture;
+
+    let fixture = common::Fixture::memory("confirmed-marker-replaced");
+    let path = qubit_fs::Path::parse_literal("key").unwrap();
+    let key = Path::from("confirmed-marker-replaced/key");
+    let mut create = fixture
+        .filesystem
+        .begin_write_all(
+            path.clone(),
+            b"fixture-created".to_vec(),
+            WriteOptions::default().with_disposition(WriteDisposition::CreateNew),
+        )
+        .unwrap();
+    create.execute().await.unwrap();
+    assert!(fixture.control.created_keys().contains(&key.to_string()));
+
+    fixture
+        .store
+        .put_opts(
+            &key,
+            Bytes::from_static(b"external replacement").into(),
+            object_store::PutOptions {
+                mode: object_store::PutMode::Overwrite,
+                attributes: [(
+                    Attribute::Metadata("qubit-fixture-create-id".into()),
+                    "external-marker",
+                )]
+                .into_iter()
+                .collect(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let observed = fixture
+        .store
+        .get_opts(
+            &key,
+            GetOptions {
+                head: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let etag = observed.meta.e_tag.expect("external object ETag");
+    let mut update = fixture
+        .filesystem
+        .begin_write_all(
+            path,
+            b"conditional update".to_vec(),
+            WriteOptions::default()
+                .with_disposition(WriteDisposition::CreateOrReplace)
+                .with_precondition(WritePrecondition::IfMatch(ResourceVersion::new(etag))),
+        )
+        .unwrap();
+    update.execute().await.expect("matching ETag update");
+
+    let updated = fixture
+        .store
+        .get_opts(
+            &key,
+            GetOptions {
+                head: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert!(
+        updated
+            .attributes
+            .get(&Attribute::Metadata("qubit-fixture-create-id".into()))
+            .is_none(),
+        "the confirmed marker does not transfer to an object with a different observed marker"
+    );
+    let error = fixture
+        .teardown()
+        .await
+        .expect_err("replacement no longer proves fixture ownership");
+    assert!(error.to_string().contains("verify create ownership"));
+    assert!(fixture.delete_attempts().is_empty());
+    assert!(exists(&fixture.store, &key).await);
+}
+
+#[tokio::test]
+async fn test_if_match_does_not_reapply_arbitrary_marker_from_pending_key() {
+    use object_store::Attribute;
+    use object_store::GetOptions;
+    use qubit_fs::metadata::ResourceVersion;
+    use qubit_fs::write::WriteDisposition;
+    use qubit_fs::write::WriteOptions;
+    use qubit_fs::write::WritePrecondition;
+    use qubit_fs_testkit::AsyncFileSystemFixture;
+
+    let fixture = common::Fixture::memory("pending-marker-replaced");
+    let path = qubit_fs::Path::parse_literal("key").unwrap();
+    let key = Path::from("pending-marker-replaced/key");
+    fixture.control.begin_create(key.to_string());
+    fixture
+        .store
+        .put_opts(
+            &key,
+            Bytes::from_static(b"external object").into(),
+            object_store::PutOptions {
+                mode: object_store::PutMode::Create,
+                attributes: [(
+                    Attribute::Metadata("qubit-fixture-create-id".into()),
+                    "arbitrary-marker",
+                )]
+                .into_iter()
+                .collect(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let observed = fixture
+        .store
+        .get_opts(
+            &key,
+            GetOptions {
+                head: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let etag = observed.meta.e_tag.expect("external object ETag");
+    let mut update = fixture
+        .filesystem
+        .begin_write_all(
+            path,
+            b"conditional update".to_vec(),
+            WriteOptions::default()
+                .with_disposition(WriteDisposition::CreateOrReplace)
+                .with_precondition(WritePrecondition::IfMatch(ResourceVersion::new(etag))),
+        )
+        .unwrap();
+    update.execute().await.expect("matching ETag update");
+
+    let updated = fixture
+        .store
+        .get_opts(
+            &key,
+            GetOptions {
+                head: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert!(
+        updated
+            .attributes
+            .get(&Attribute::Metadata("qubit-fixture-create-id".into()))
+            .is_none(),
+        "a pending key alone does not prove an arbitrary marker"
+    );
+    assert!(
+        fixture
+            .control
+            .pending_create_keys()
+            .contains(&key.to_string())
+    );
+    let error = fixture
+        .teardown()
+        .await
+        .expect_err("unproven pending create remains unresolved");
+    assert!(error.to_string().contains("marker mismatch"));
+    assert!(fixture.delete_attempts().is_empty());
+    assert!(exists(&fixture.store, &key).await);
+}
+
+#[tokio::test]
 async fn test_if_match_reads_pending_create_marker_and_keeps_other_object_unowned() {
     use qubit_fs::metadata::ResourceVersion;
     use qubit_fs::write::WriteDisposition;

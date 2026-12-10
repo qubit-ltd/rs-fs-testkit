@@ -325,15 +325,22 @@ impl TestControl {
             .unwrap_or_default()
     }
 
-    /// Returns confirmed ownership evidence for an exact key.
-    pub(crate) fn confirmed_create_marker(&self, key: &str) -> Option<String> {
-        self.0
-            .create_ledger
-            .lock()
-            .expect("create ledger")
+    /// Checks whether an exact key and marker have confirmed or pending
+    /// create provenance.
+    pub(crate) fn has_create_provenance(&self, key: &str, marker: &str) -> bool {
+        let ledger = self.0.create_ledger.lock().expect("create ledger");
+        ledger
             .created_keys
             .get(key)
-            .cloned()
+            .is_some_and(|confirmed_marker| confirmed_marker == marker)
+            || ledger
+                .pending_creates
+                .iter()
+                .any(|(request_id, (pending_key, pending_marker))| {
+                    pending_key == key
+                        && pending_marker == marker
+                        && request_id.to_string() == marker
+                })
     }
 
     /// Reconciles HEAD-proven ownership without requeueing a confirmed create.

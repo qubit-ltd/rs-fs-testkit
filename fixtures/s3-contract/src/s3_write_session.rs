@@ -256,42 +256,41 @@ impl AsyncFileWriteSession for S3WriteSession {
                 let request_id = this.control.begin_create(this.key.to_string());
                 (Some(request_id), this.control.create_attributes(request_id))
             } else {
-                let known = this.control.confirmed_create_marker(&this.key.to_string());
-                let marker = if known.is_some() {
-                    known
-                } else {
-                    let expected = match &this.mode {
-                        PutMode::Update(version) => version.e_tag.as_deref(),
-                        _ => None,
-                    };
-                    match this
-                        .store
-                        .get_opts(
-                            &this.key,
-                            object_store::GetOptions {
-                                head: true,
-                                ..Default::default()
-                            },
-                        )
-                        .await
+                let expected = match &this.mode {
+                    PutMode::Update(version) => version.e_tag.as_deref(),
+                    _ => None,
+                };
+                let observed_marker = match this
+                    .store
+                    .get_opts(
+                        &this.key,
+                        object_store::GetOptions {
+                            head: true,
+                            ..Default::default()
+                        },
+                    )
+                    .await
+                {
+                    Ok(result)
+                        if expected.is_some() && result.meta.e_tag.as_deref() == expected =>
                     {
-                        Ok(result)
-                            if expected.is_some() && result.meta.e_tag.as_deref() == expected =>
-                        {
-                            result
-                                .attributes
-                                .get(&Attribute::Metadata("qubit-fixture-create-id".into()))
-                                .map(|value| value.as_ref().to_owned())
-                        }
-                        Ok(_) | Err(ObjectStoreError::NotFound { .. }) => None,
-                        Err(error) => {
-                            return Err(WriteFailure::new(
-                                error_mapper::map(error, FsOperation::CommitWriter),
-                                WriteFailureState::NotPublished,
-                            ));
-                        }
+                        result
+                            .attributes
+                            .get(&Attribute::Metadata("qubit-fixture-create-id".into()))
+                            .map(|value| value.as_ref().to_owned())
+                    }
+                    Ok(_) | Err(ObjectStoreError::NotFound { .. }) => None,
+                    Err(error) => {
+                        return Err(WriteFailure::new(
+                            error_mapper::map(error, FsOperation::CommitWriter),
+                            WriteFailureState::NotPublished,
+                        ));
                     }
                 };
+                let marker = observed_marker.filter(|marker| {
+                    this.control
+                        .has_create_provenance(&this.key.to_string(), marker)
+                });
                 let attributes = marker
                     .map(|marker| {
                         [(
