@@ -1137,6 +1137,102 @@ async fn test_if_match_reads_pending_create_marker_and_keeps_other_object_unowne
 }
 
 #[tokio::test]
+async fn test_if_match_confirmed_owned_object_retains_marker_for_exact_teardown() {
+    use object_store::Attribute;
+    use object_store::GetOptions;
+    use qubit_fs::metadata::ResourceVersion;
+    use qubit_fs::write::WriteDisposition;
+    use qubit_fs::write::WriteOptions;
+    use qubit_fs::write::WritePrecondition;
+    use qubit_fs_testkit::AsyncFileSystemFixture;
+
+    let fixture = common::Fixture::memory("confirmed-if-match-cleanup");
+    let path = qubit_fs::Path::parse_literal("owned").unwrap();
+    let key = Path::from("confirmed-if-match-cleanup/owned");
+    let mut create = fixture
+        .filesystem
+        .begin_write_all(
+            path.clone(),
+            b"before update".to_vec(),
+            WriteOptions::default().with_disposition(WriteDisposition::CreateNew),
+        )
+        .unwrap();
+    create.execute().await.unwrap();
+    assert!(fixture.control.created_keys().contains(&key.to_string()));
+
+    let original = fixture
+        .store
+        .get_opts(
+            &key,
+            GetOptions {
+                head: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let etag = original.meta.e_tag.expect("confirmed object ETag");
+    let marker = original
+        .attributes
+        .get(&Attribute::Metadata("qubit-fixture-create-id".into()))
+        .expect("confirmed create marker")
+        .as_ref()
+        .to_owned();
+    let mut update = fixture
+        .filesystem
+        .begin_write_all(
+            path,
+            b"after update".to_vec(),
+            WriteOptions::default()
+                .with_disposition(WriteDisposition::CreateOrReplace)
+                .with_precondition(WritePrecondition::IfMatch(ResourceVersion::new(etag))),
+        )
+        .unwrap();
+    update
+        .execute()
+        .await
+        .expect("confirmed-owned IfMatch update");
+
+    let updated = fixture.store.get(&key).await.unwrap();
+    assert_eq!(updated.bytes().await.unwrap().as_ref(), b"after update");
+    let updated_head = fixture
+        .store
+        .get_opts(
+            &key,
+            GetOptions {
+                head: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        updated_head
+            .attributes
+            .get(&Attribute::Metadata("qubit-fixture-create-id".into()))
+            .map(|value| value.as_ref()),
+        Some(marker.as_str()),
+        "a valid confirmed marker survives the conditional replacement"
+    );
+
+    let unrelated = Path::from("confirmed-if-match-cleanup/unrelated");
+    fixture.path("unrelated").unwrap();
+    fixture
+        .store
+        .put(&unrelated, Bytes::from_static(b"sentinel").into())
+        .await
+        .unwrap();
+
+    fixture
+        .teardown()
+        .await
+        .expect("confirmed marker still proves exact-key ownership");
+    assert_eq!(fixture.delete_attempts(), vec![key.clone()]);
+    assert!(!exists(&fixture.store, &key).await);
+    assert!(exists(&fixture.store, &unrelated).await);
+}
+
+#[tokio::test]
 async fn test_dropped_teardown_future_keeps_delete_outcome_unresolved() {
     use qubit_fs::write::WriteDisposition;
     use qubit_fs::write::WriteOptions;
