@@ -30,10 +30,10 @@ use std::fmt::Result as FmtResult;
 ///
 /// An outer asynchronous execution future being dropped does not by itself
 /// make a local temporary resource available through this type. Inspect
-/// [`crate::AsyncFileSystemContractSuite::run`] for interruption evidence
+/// `AsyncFileSystemContractSuite::run` for interruption evidence
 /// actually retained by the suite; fixture owners remain responsible for
 /// cleanup of resources not present in that evidence. Suite cleanup through
-/// [`crate::AsyncFileSystemContractSuite::finish`] does not recover a provider
+/// `AsyncFileSystemContractSuite::finish` does not recover a provider
 /// temporary session or clear the interrupted check's failure.
 ///
 /// # Examples
