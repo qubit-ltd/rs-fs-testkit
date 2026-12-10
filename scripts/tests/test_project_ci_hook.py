@@ -63,7 +63,7 @@ class ProjectCiHookTests(unittest.TestCase):
         pin = ROOT / ".infra/ci/local-path-dependencies.tsv"
         self.assertEqual(
             pin.read_text().splitlines(),
-            ["../rs-fs\thttps://github.com/qubit-ltd/rs-fs\t6d2695c3e1c9f24de39034e179e455b875b7b17b"],
+            ["../rs-fs\thttps://github.com/qubit-ltd/rs-fs\t722ce8b6453705378105e997e2b11052f2a98bca"],
         )
         workflows = (WORKFLOW.read_text(), REUSABLE_WORKFLOW.read_text())
         self.assertNotIn("--checkout-branch", "".join(workflows))
