@@ -146,7 +146,7 @@ async fn test_fixture_teardown_recovers_committed_put_after_response_is_lost() {
     let (server_result_tx, server_result_rx) = tokio::sync::oneshot::channel();
     let server = tokio::spawn(async move {
         let (mut put_socket, _) = listener.accept().await.expect("PUT connection");
-        let put_headers = read_complete_http_request(&mut put_socket).await;
+        let (put_headers, _) = read_complete_http_request(&mut put_socket).await;
         assert!(put_headers.starts_with("put "), "{put_headers}");
         let marker = put_headers
             .lines()
@@ -162,7 +162,7 @@ async fn test_fixture_teardown_recovers_committed_put_after_response_is_lost() {
         let mut delete_count = 0;
         while delete_count == 0 {
             let (mut socket, _) = listener.accept().await.expect("teardown request");
-            let request = read_complete_http_request(&mut socket).await;
+            let (request, body) = read_complete_http_request(&mut socket).await;
             if request.starts_with("head ") {
                 assert!(present, "HEAD after deletion must not claim the object exists");
                 head_count += 1;
@@ -177,6 +177,13 @@ async fn test_fixture_teardown_recovers_committed_put_after_response_is_lost() {
                     .expect("HEAD response");
             } else if request.starts_with("post ") && request.contains("?delete") {
                 assert!(present, "teardown may delete only the committed object");
+                let body = body.expect("DELETE request body");
+                let deleted_keys: Vec<_> = body
+                    .split("<Key>")
+                    .skip(1)
+                    .filter_map(|element| element.split_once("</Key>").map(|(key, _)| key))
+                    .collect();
+                assert_eq!(deleted_keys, ["committed-inflight/key"]);
                 present = false;
                 delete_count += 1;
                 socket
@@ -275,7 +282,9 @@ async fn test_fixture_teardown_recovers_committed_put_after_response_is_lost() {
     .expect("inflight PUT teardown completed and server assertions passed");
 }
 
-async fn read_complete_http_request(socket: &mut tokio::net::TcpStream) -> String {
+async fn read_complete_http_request(
+    socket: &mut tokio::net::TcpStream,
+) -> (String, Option<String>) {
     let mut request = Vec::new();
     let mut chunk = [0; 4096];
     loop {
@@ -295,7 +304,11 @@ async fn read_complete_http_request(socket: &mut tokio::net::TcpStream) -> Strin
             .expect("valid content length")
             .unwrap_or(0);
         if request.len() >= boundary + 4 + content_length {
-            return headers;
+            let body = (content_length > 0).then(|| {
+                String::from_utf8(request[boundary + 4..boundary + 4 + content_length].to_vec())
+                    .expect("UTF-8 HTTP request body")
+            });
+            return (headers, body);
         }
     }
 }
