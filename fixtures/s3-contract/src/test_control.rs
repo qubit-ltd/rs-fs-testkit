@@ -310,6 +310,15 @@ impl TestControl {
 
     /// Checks whether an exact key and marker have confirmed or pending
     /// create provenance.
+    ///
+    /// # Parameters
+    ///
+    /// * `key` — exact SDK key whose create ownership is being checked.
+    /// * `marker` — create marker recorded for that key.
+    ///
+    /// # Returns
+    ///
+    /// `true` when the ledger contains a matching confirmed or pending create.
     pub(crate) fn has_create_provenance(&self, key: &str, marker: &str) -> bool {
         let ledger = self.0.create_ledger.lock().expect("create ledger");
         ledger
@@ -329,6 +338,16 @@ impl TestControl {
     /// The request identity, exact key, and marker must all match. The method
     /// consumes either the pending request or a confirmation that raced with
     /// the teardown snapshot while holding one ledger lock.
+    ///
+    /// # Parameters
+    ///
+    /// * `request_id` — identity assigned to the create request.
+    /// * `key` — exact SDK key associated with that request.
+    /// * `marker` — create marker that must match the ledger entry.
+    ///
+    /// # Returns
+    ///
+    /// `true` when matching ownership is consumed from the ledger.
     pub fn reconcile_pending_create(&self, request_id: u64, key: &str, marker: &str) -> bool {
         let mut ledger = self.0.create_ledger.lock().expect("create ledger");
         if ledger
