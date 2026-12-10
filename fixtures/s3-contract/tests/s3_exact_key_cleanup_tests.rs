@@ -21,6 +21,92 @@ use object_store::memory::InMemory;
 use object_store::path::Path;
 use qubit_fs_testkit::AsyncFileSystemFixture;
 
+async fn read_http_request(socket: &mut tokio::net::TcpStream) -> (String, String) {
+    use tokio::io::AsyncReadExt;
+
+    let mut bytes = Vec::new();
+    let mut chunk = [0; 4096];
+    loop {
+        let count = socket.read(&mut chunk).await.expect("HTTP request");
+        assert!(count > 0, "HTTP request ended before its body");
+        bytes.extend_from_slice(&chunk[..count]);
+        let Some(boundary) = bytes.windows(4).position(|part| part == b"\r\n\r\n") else {
+            continue;
+        };
+        let headers = String::from_utf8_lossy(&bytes[..boundary].to_ascii_lowercase()).into_owned();
+        let length = headers
+            .lines()
+            .find_map(|line| line.strip_prefix("content-length:"))
+            .map(str::trim)
+            .map(str::parse::<usize>)
+            .transpose()
+            .expect("valid content length")
+            .unwrap_or(0);
+        if bytes.len() >= boundary + 4 + length {
+            return (
+                headers,
+                String::from_utf8_lossy(&bytes[boundary + 4..boundary + 4 + length]).into_owned(),
+            );
+        }
+    }
+}
+
+fn marker_from_put(headers: &str) -> String {
+    headers
+        .lines()
+        .find_map(|line| line.strip_prefix("x-amz-meta-qubit-fixture-create-id:"))
+        .expect("fixture create marker")
+        .trim()
+        .to_owned()
+}
+
+async fn respond(socket: &mut tokio::net::TcpStream, response: &[u8]) {
+    use tokio::io::AsyncWriteExt;
+    socket.write_all(response).await.expect("HTTP response");
+}
+
+async fn respond_owned_head(socket: &mut tokio::net::TcpStream, marker: &str) {
+    respond(
+        socket,
+        format!("HTTP/1.1 200 OK\r\nContent-Length: 5\r\nETag: \"owned\"\r\nLast-Modified: Wed, 21 Oct 2015 07:28:00 GMT\r\nx-amz-meta-qubit-fixture-create-id: {marker}\r\nConnection: close\r\n\r\n")
+            .as_bytes(),
+    )
+    .await;
+}
+
+fn local_s3_config(
+    address: std::net::SocketAddr,
+    prefix: &str,
+) -> qubit_fs_s3_contract::S3ContractConfig {
+    qubit_fs_s3_contract::S3ContractConfig {
+        endpoint: format!("http://{address}"),
+        bucket: "fixture".into(),
+        region: "test-region".into(),
+        access_key_id: "test".into(),
+        secret_access_key: "test".into(),
+        prefix: prefix.into(),
+        allow_http: true,
+    }
+}
+
+fn local_s3_store(config: &qubit_fs_s3_contract::S3ContractConfig) -> Arc<dyn ObjectStore> {
+    Arc::new(
+        object_store::aws::AmazonS3Builder::new()
+            .with_endpoint(&config.endpoint)
+            .with_allow_http(true)
+            .with_bucket_name(&config.bucket)
+            .with_region(&config.region)
+            .with_access_key_id(&config.access_key_id)
+            .with_secret_access_key(&config.secret_access_key)
+            .with_retry(object_store::RetryConfig {
+                max_retries: 0,
+                ..Default::default()
+            })
+            .build()
+            .expect("local HTTP S3 SDK client"),
+    )
+}
+
 async fn put(store: &dyn ObjectStore, key: &Path) {
     store
         .put(key, Bytes::from_static(b"owned").into())
@@ -992,4 +1078,205 @@ async fn test_dropped_teardown_future_keeps_delete_outcome_unresolved() {
     );
     assert_eq!(fixture.delete_attempts(), vec![key.clone()]);
     assert!(!exists(&fixture.store, &key).await);
+}
+
+#[tokio::test]
+async fn test_sdk_delete_error_preserves_object_source_and_does_not_retry_delete() {
+    use qubit_fs_testkit::AsyncFileSystemFixture;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("local listener");
+    let address = listener.local_addr().expect("listener address");
+    let (observations_tx, observations_rx) = tokio::sync::oneshot::channel();
+    let server = tokio::spawn(async move {
+        let mut object_present = false;
+        let mut marker = String::new();
+        let mut delete_count = 0;
+        let mut head_count = 0;
+        for _ in 0..4 {
+            let (mut socket, _) = listener.accept().await.expect("SDK request");
+            let (request, body) = read_http_request(&mut socket).await;
+            if request.starts_with("put ") {
+                marker = marker_from_put(&request);
+                object_present = true;
+                respond(&mut socket, b"HTTP/1.1 200 OK\r\nETag: \"owned\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+            } else if request.starts_with("head ") {
+                assert!(object_present, "independent HEAD observes the old object");
+                head_count += 1;
+                respond_owned_head(&mut socket, &marker).await;
+            } else if request.starts_with("post ") && request.contains("?delete") {
+                assert!(
+                    body.contains("<Key>sdk-delete-error/key</Key>"),
+                    "DELETE body: {body}"
+                );
+                assert!(
+                    object_present,
+                    "failed DELETE leaves the old object present"
+                );
+                delete_count += 1;
+                respond(&mut socket, b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+            } else {
+                panic!("unexpected SDK request: {request}");
+            }
+        }
+        observations_tx
+            .send((head_count, delete_count, object_present))
+            .expect("scenario receives server observations");
+    });
+
+    let config = local_s3_config(address, "sdk-delete-error");
+    let fixture = common::Fixture::new(config.clone(), local_s3_store(&config));
+    assert!(matches!(
+        fixture
+            .seed_file("key", b"owned")
+            .await
+            .expect("seed object through SDK"),
+        qubit_fs_testkit::FixtureSupport::Supported(_)
+    ));
+
+    common::http_support::run_http_scenario(
+        "SDK DELETE failure with old object retained",
+        server,
+        || {},
+        async move {
+            let first = fixture
+                .teardown()
+                .await
+                .expect_err("SDK DELETE 503 must fail teardown");
+            assert!(first.to_string().contains("delete sdk-delete-error/key"));
+            let first_sources = std::error::Error::source(&first)
+                .and_then(|source| source.downcast_ref::<common::fixture::CleanupFailures>())
+                .expect("first cleanup failure aggregate")
+                .sources()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>();
+            assert_eq!(first_sources.len(), 1);
+            assert!(first_sources[0].contains("503"), "{}", first_sources[0]);
+            assert_eq!(fixture.delete_attempts().len(), 1);
+
+            let retry = fixture
+                .teardown()
+                .await
+                .expect_err("an unresolved DELETE must remain pending");
+            assert!(retry.to_string().contains("delete outcome unresolved"));
+            let retry_sources = std::error::Error::source(&retry)
+                .and_then(|source| source.downcast_ref::<common::fixture::CleanupFailures>())
+                .expect("retry cleanup failure aggregate")
+                .sources()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>();
+            assert_eq!(retry_sources.len(), 1);
+            assert!(retry_sources[0].contains("503"), "{}", retry_sources[0]);
+            assert_eq!(
+                fixture.delete_attempts().len(),
+                1,
+                "retry cannot repeat DELETE"
+            );
+            let (head_count, delete_count, object_present) = observations_rx
+                .await
+                .map_err(|error| format!("mock server observations missing: {error}"))?;
+            assert_eq!(head_count, 2, "ownership and retry use independent HEADs");
+            assert_eq!(delete_count, 1);
+            assert!(
+                object_present,
+                "failed SDK DELETE leaves old object present"
+            );
+            Ok(())
+        },
+    )
+    .await
+    .expect("SDK DELETE failure is retained without a second request");
+}
+
+#[tokio::test]
+async fn test_cancelled_sdk_delete_is_observed_without_resending_request() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("local listener");
+    let address = listener.local_addr().expect("listener address");
+    let (delete_seen_tx, delete_seen_rx) = tokio::sync::oneshot::channel();
+    let mut delete_seen_tx = Some(delete_seen_tx);
+    let (observations_tx, observations_rx) = tokio::sync::oneshot::channel();
+    let server = tokio::spawn(async move {
+        let mut object_present = false;
+        let mut marker = String::new();
+        let mut delete_count = 0;
+        let mut head_count = 0;
+        loop {
+            let (mut socket, _) = listener.accept().await.expect("SDK request");
+            let (request, body) = read_http_request(&mut socket).await;
+            if request.starts_with("put ") {
+                marker = marker_from_put(&request);
+                object_present = true;
+                respond(&mut socket, b"HTTP/1.1 200 OK\r\nETag: \"owned\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+            } else if request.starts_with("head ") {
+                assert!(object_present, "independent HEAD sees the unchanged object");
+                head_count += 1;
+                respond_owned_head(&mut socket, &marker).await;
+                if delete_count == 0 {
+                    continue;
+                }
+                break;
+            } else if request.starts_with("post ") && request.contains("?delete") {
+                assert!(
+                    body.contains("<Key>sdk-delete-cancel/key</Key>"),
+                    "DELETE body: {body}"
+                );
+                delete_count += 1;
+                delete_seen_tx
+                    .take()
+                    .expect("only one DELETE request")
+                    .send(())
+                    .expect("test awaits confirmed DELETE request");
+                // The remote object remains present and the response is withheld.
+                // Dropping teardown cancels only the client future.
+            } else {
+                panic!("unexpected SDK request: {request}");
+            }
+        }
+        observations_tx
+            .send((head_count, delete_count, object_present))
+            .expect("scenario receives server observations");
+    });
+
+    let config = local_s3_config(address, "sdk-delete-cancel");
+    let fixture = common::Fixture::new(config.clone(), local_s3_store(&config));
+    assert!(matches!(
+        fixture
+            .seed_file("key", b"owned")
+            .await
+            .expect("seed object through SDK"),
+        qubit_fs_testkit::FixtureSupport::Supported(_)
+    ));
+
+    common::http_support::run_http_scenario(
+        "cancelled SDK DELETE request",
+        server,
+        || {},
+        async move {
+            let mut teardown = Box::pin(fixture.teardown());
+            tokio::select! {
+                result = &mut teardown => return Err(format!("teardown completed before DELETE response: {result:?}")),
+                seen = delete_seen_rx => seen.map_err(|error| format!("DELETE request was not observed: {error}"))?,
+            }
+            drop(teardown);
+
+            let error = fixture
+                .teardown()
+                .await
+                .expect_err("cancellation must retain unresolved delete state");
+            assert!(error.to_string().contains("delete outcome unresolved after cancellation"));
+            assert_eq!(fixture.delete_attempts().len(), 1, "cancelled DELETE cannot be resent");
+            let (head_count, delete_count, object_present) = observations_rx
+                .await
+                .map_err(|error| format!("mock server observations missing: {error}"))?;
+            assert_eq!(head_count, 2, "ownership check and cancellation observation");
+            assert_eq!(delete_count, 1);
+            assert!(object_present, "withheld response leaves the mock object present");
+            Ok(())
+        },
+    )
+    .await
+    .expect("cancelled SDK DELETE is observed and never repeated");
 }
