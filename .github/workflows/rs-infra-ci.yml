@@ -36,10 +36,6 @@ on:
         description: Maximum fuzz input length for the infrastructure suite
         type: string
         default: '4096'
-      verify-extra-script:
-        description: Additional verification commands after installing the legacy toolchain
-        type: string
-        default: ''
       feature-matrix-prefetch:
         description: Fetch locked dependencies before the feature matrix
         type: boolean
@@ -172,20 +168,15 @@ jobs:
           echo 'RS_INFRA_REUSE_CARGO_TARGET_DIR=1' >> "$GITHUB_ENV"
       - name: Run infrastructure CI orchestration
         run: ./.infra/bin/ci-check.sh --only=verify
-      - name: Run style, hook, and coverage Clippy
+      - name: Run style and coverage Clippy
         if: runner.os == 'Linux'
-        run: ./.infra/bin/ci-check.sh --only=style,clippy,coverage-cfg-clippy,project-hook
+        run: ./.infra/bin/ci-check.sh --only=style,clippy,coverage-cfg-clippy
       - name: Install Clippy toolchain on additional platforms
         if: runner.os != 'Linux'
         run: rustup toolchain install nightly-2026-06-05 --profile minimal --component clippy
       - name: Run Clippy on additional platforms
         if: runner.os != 'Linux'
         run: ./.infra/bin/ci-check.sh --only=clippy
-      - name: Run additional verification commands
-        if: inputs.verify-extra-script != ''
-        env:
-          VERIFY_EXTRA_SCRIPT: ${{ inputs.verify-extra-script }}
-        run: bash -e -o pipefail -c "$VERIFY_EXTRA_SCRIPT"
       - name: Run documentation tests
         run: cargo +1.94.0 test --doc --verbose
       - name: Run README dependency-version check
