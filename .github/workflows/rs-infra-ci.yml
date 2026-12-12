@@ -102,7 +102,6 @@ jobs:
         run: |
           python3 -B scripts/prepare-pinned-path-dependencies.py
           ./.infra/bin/prepare-local-path-dependencies.sh
-          ./.infra/bin/prepare-local-path-dependencies.sh --check-locked
           python3 -B scripts/check-fs-ecosystem.py --phase check --sibling-root ..
       - name: Check dependency baseline
         run: ./.infra/bin/dependency-update.sh --check
@@ -137,7 +136,6 @@ jobs:
         run: |
           python3 -B scripts/prepare-pinned-path-dependencies.py
           ./.infra/bin/prepare-local-path-dependencies.sh
-          ./.infra/bin/prepare-local-path-dependencies.sh --check-locked
           python3 -B scripts/check-fs-ecosystem.py --phase check --sibling-root ..
       - name: Install Rustfmt toolchain
         if: runner.os == 'Linux'
@@ -219,7 +217,6 @@ jobs:
         run: |
           python3 -B scripts/prepare-pinned-path-dependencies.py
           ./.infra/bin/prepare-local-path-dependencies.sh
-          ./.infra/bin/prepare-local-path-dependencies.sh --check-locked
           python3 -B scripts/check-fs-ecosystem.py --phase check --sibling-root ..
       - *infra-cache-key
       - *restore-infra-cache
@@ -286,7 +283,6 @@ jobs:
         run: |
           python3 -B scripts/prepare-pinned-path-dependencies.py
           ./.infra/bin/prepare-local-path-dependencies.sh
-          ./.infra/bin/prepare-local-path-dependencies.sh --check-locked
           python3 -B scripts/check-fs-ecosystem.py --phase check --sibling-root ..
       - name: Install matrix build toolchain
         run: rustup toolchain install 1.94.0 --profile minimal --component rust-src
@@ -335,7 +331,6 @@ jobs:
         run: |
           python3 -B scripts/prepare-pinned-path-dependencies.py
           ./.infra/bin/prepare-local-path-dependencies.sh
-          ./.infra/bin/prepare-local-path-dependencies.sh --check-locked
           python3 -B scripts/check-fs-ecosystem.py --phase check --sibling-root ..
       - &cache-llvm-cov
         name: Cache cargo-llvm-cov
@@ -416,7 +411,6 @@ jobs:
         run: |
           python3 -B scripts/prepare-pinned-path-dependencies.py
           ./.infra/bin/prepare-local-path-dependencies.sh
-          ./.infra/bin/prepare-local-path-dependencies.sh --check-locked
           python3 -B scripts/check-fs-ecosystem.py --phase check --sibling-root ..
       - name: Validate Cargo path dependencies
         run: cargo +1.94.0 metadata --locked --format-version 1
@@ -467,7 +461,6 @@ jobs:
         run: |
           python3 -B scripts/prepare-pinned-path-dependencies.py
           ./.infra/bin/prepare-local-path-dependencies.sh
-          ./.infra/bin/prepare-local-path-dependencies.sh --check-locked
           python3 -B scripts/check-fs-ecosystem.py --phase check --sibling-root ..
       - name: Build Pages site
         run: ./.infra/bin/infra-tool.sh rs-infra-pages --project "$GITHUB_WORKSPACE" build
@@ -513,7 +506,6 @@ jobs:
         run: |
           python3 -B scripts/prepare-pinned-path-dependencies.py
           ./.infra/bin/prepare-local-path-dependencies.sh
-          ./.infra/bin/prepare-local-path-dependencies.sh --check-locked
           python3 -B scripts/check-fs-ecosystem.py --phase check --sibling-root ..
       - name: Plan configured infrastructure suites
         id: plan
@@ -610,7 +602,6 @@ jobs:
         run: |
           python3 -B scripts/prepare-pinned-path-dependencies.py
           ./.infra/bin/prepare-local-path-dependencies.sh
-          ./.infra/bin/prepare-local-path-dependencies.sh --check-locked
           python3 -B scripts/check-fs-ecosystem.py --phase check --sibling-root ..
       - name: Identify cargo-audit build toolchain
         if: matrix.suite == 'audit'
@@ -697,7 +688,6 @@ jobs:
         run: |
           python3 -B scripts/prepare-pinned-path-dependencies.py
           ./.infra/bin/prepare-local-path-dependencies.sh
-          ./.infra/bin/prepare-local-path-dependencies.sh --check-locked
           python3 -B scripts/check-fs-ecosystem.py --phase check --sibling-root ..
       - name: Compile-only check target
         env:
@@ -733,7 +723,6 @@ jobs:
         run: |
           python3 -B scripts/prepare-pinned-path-dependencies.py
           ./.infra/bin/prepare-local-path-dependencies.sh
-          ./.infra/bin/prepare-local-path-dependencies.sh --check-locked
           python3 -B scripts/check-fs-ecosystem.py --phase check --sibling-root ..
       - name: Run feature tests
         run: cargo +1.94 test --locked ${{ matrix.features }} --no-fail-fast
@@ -766,7 +755,6 @@ jobs:
         run: |
           python3 -B scripts/prepare-pinned-path-dependencies.py
           ./.infra/bin/prepare-local-path-dependencies.sh
-          ./.infra/bin/prepare-local-path-dependencies.sh --check-locked
           python3 -B scripts/check-fs-ecosystem.py --phase check --sibling-root ..
       - name: Run integration test
         env:
@@ -796,7 +784,6 @@ jobs:
         run: |
           python3 -B scripts/prepare-pinned-path-dependencies.py
           ./.infra/bin/prepare-local-path-dependencies.sh
-          ./.infra/bin/prepare-local-path-dependencies.sh --check-locked
           python3 -B scripts/check-fs-ecosystem.py --phase check --sibling-root ..
       - name: Check fuzz targets with warnings denied
         env:

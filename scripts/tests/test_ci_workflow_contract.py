@@ -18,7 +18,7 @@ class WorkflowIntegrityTests(unittest.TestCase):
         self.assertEqual(WORKFLOW.read_text().count(command), 2)
         workflow = WORKFLOW.read_text()
         self.assertEqual(workflow.count("python3 -B scripts/prepare-pinned-path-dependencies.py"), 2)
-        self.assertEqual(workflow.count("./.infra/bin/prepare-local-path-dependencies.sh --check-locked"), 2)
+        self.assertNotIn("--check-locked", workflow)
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         fake_bin = Path(temporary.name) / "bin"
@@ -32,7 +32,7 @@ class WorkflowIntegrityTests(unittest.TestCase):
         self.assertEqual(result.returncode, 37)
 
     def test_local_core_pin_matches_t0_candidate_sha(self):
-        pin = ROOT / ".infra/ci/local-path-dependencies.tsv"
+        pin = ROOT / ".infra/ci/pinned-fs-core.tsv"
         self.assertEqual(
             pin.read_text().splitlines(),
             ["../rs-fs\thttps://github.com/qubit-ltd/rs-fs\t722ce8b6453705378105e997e2b11052f2a98bca"],

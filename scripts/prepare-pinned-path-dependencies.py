@@ -11,7 +11,7 @@ import tempfile
 import tomllib
 
 
-PIN_FILE = Path(".infra/ci/local-path-dependencies.tsv")
+PIN_FILE = Path(".infra/ci/pinned-fs-core.tsv")
 EXPECTED_PATH = "../rs-fs"
 EXPECTED_PACKAGE = "qubit-fs"
 EXPECTED_VERSION = "0.4.0"

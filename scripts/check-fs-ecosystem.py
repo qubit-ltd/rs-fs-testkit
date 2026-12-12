@@ -18,7 +18,7 @@ PACKAGES = {
 }
 REGISTRY_SOURCE = "registry+https://github.com/rust-lang/crates.io-index"
 S3_FIXTURE = "rs-fs-testkit/fixtures/s3-contract"
-CORE_PIN_FILE = ".infra/ci/local-path-dependencies.tsv"
+CORE_PIN_FILE = ".infra/ci/pinned-fs-core.tsv"
 MATRIX = [
     ("rs-fs", []), ("rs-fs", ["--features", "async"]),
     ("rs-fs-local", []), ("rs-fs-local", ["--features", "registry"]),

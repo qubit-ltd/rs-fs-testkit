@@ -61,7 +61,7 @@ class InputTests(unittest.TestCase):
         fixture = self.root / "rs-fs-testkit/fixtures/s3-contract/Cargo.toml"
         fixture.parent.mkdir(parents=True)
         fixture.write_text('[package]\nname = "qubit-fs-s3-contract"\nversion = "0.0.0"\n[dependencies]\nqubit-fs = "^0.5"\nqubit-fs-testkit = "^0.9"\n')
-        pin = self.root / "rs-fs-testkit/.infra/ci/local-path-dependencies.tsv"
+        pin = self.root / "rs-fs-testkit/.infra/ci/pinned-fs-core.tsv"
         pin.parent.mkdir(parents=True)
         pin.write_text("../rs-fs\thttps://github.com/qubit-ltd/rs-fs\t" + "b" * 40 + "\n")
 
@@ -75,7 +75,7 @@ class InputTests(unittest.TestCase):
                 module.validate_root(Path(sibling))
 
     def test_empty_core_pin_is_rejected(self):
-        pin = self.root / "rs-fs-testkit/.infra/ci/local-path-dependencies.tsv"
+        pin = self.root / "rs-fs-testkit/.infra/ci/pinned-fs-core.tsv"
         pin.write_text("")
         with self.assertRaisesRegex(ValueError, "missing rs-fs pin"):
             module.pinned_core_sha(self.root)
