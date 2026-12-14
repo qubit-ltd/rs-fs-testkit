@@ -346,7 +346,7 @@ jobs:
           echo "$tool_root/bin" >> "$GITHUB_PATH"
       - name: Collect and check coverage
         env:
-          # Rust 1.100.1 non-incremental coverage can lose counters for inline functions.
+          # Non-incremental coverage can lose counters for inline functions.
           CARGO_INCREMENTAL: "1"
         run: ./.infra/bin/coverage.sh
       - name: Build project (release)
@@ -670,6 +670,8 @@ jobs:
       max-parallel: 8
       matrix:
         target: ${{ fromJSON(inputs.cross-targets) }}
+    env:
+      RUSTUP_TOOLCHAIN: 1.100.1
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
@@ -707,6 +709,8 @@ jobs:
       matrix:
         os: ${{ fromJSON(inputs.feature-test-os) }}
         features: ['--no-default-features', '--all-features']
+    env:
+      RUSTUP_TOOLCHAIN: 1.100.1
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
@@ -739,6 +743,8 @@ jobs:
       max-parallel: 8
       matrix:
         test: ${{ fromJSON(inputs.contract-tests) }}
+    env:
+      RUSTUP_TOOLCHAIN: 1.100.1
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
@@ -768,6 +774,8 @@ jobs:
     if: inputs.fuzz-check
     name: Fuzz target compile check
     runs-on: ubuntu-latest
+    env:
+      RUSTUP_TOOLCHAIN: 1.100.1
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:

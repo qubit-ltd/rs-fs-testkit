@@ -136,6 +136,18 @@ class InputTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Git SHA"):
                 module.validate_core_graph(self.root, "rs-fs-testkit")
 
+    def test_registry_mode_preserves_atomic_only_manifest_behavior(self):
+        manifest = self.root / "rs-fs-testkit/Cargo.toml"
+        manifest.write_text(
+            '[package]\nname = "qubit-fs-testkit"\nversion = "0.5.0"\n'
+            '[dependencies]\nqubit-atomic = { version = "0.19.0" }\n'
+        )
+        atomic = {"name": "qubit-atomic", "source": module.REGISTRY_SOURCE,
+                  "manifest_path": str(self.root / "registry/Cargo.toml"), "version": "0.19.0"}
+        with patch.object(module.subprocess, "run") as execute:
+            execute.return_value.stdout = metadata_result([atomic], ["qubit-atomic"])
+            module.validate_core_graph(self.root, "rs-fs-testkit", "registry")
+
     def test_candidate_graph_rejects_same_version_core_from_wrong_directory(self):
         core = {"name": "qubit-fs", "source": None,
                 "manifest_path": str(self.root / "elsewhere/Cargo.toml"),

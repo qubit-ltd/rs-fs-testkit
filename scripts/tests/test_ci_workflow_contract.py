@@ -63,6 +63,7 @@ class WorkflowIntegrityTests(unittest.TestCase):
         self.assertIn("cargo +1.100.1", workflows)
         self.assertIn("nightly-2026-12-12", workflows)
         self.assertIn("rust1.100.1", workflows)
+        self.assertEqual(workflows.count("RUSTUP_TOOLCHAIN: 1.100.1"), 4)
 
 
 if __name__ == "__main__":

@@ -109,7 +109,10 @@ def validate_core_graph(root: Path, directory: str, source_mode: str = "local") 
         for dependency, specification in manifest_data.get(section, {}).items():
             package_name = specification.get("package", dependency) if isinstance(specification, dict) else dependency
             declared.add(package_name)
-    expected_direct = {"qubit-fs", "qubit-fs-testkit", ATOMIC_PACKAGE} & declared
+    expected_packages = {"qubit-fs", "qubit-fs-testkit"}
+    if source_mode == "local":
+        expected_packages.add(ATOMIC_PACKAGE)
+    expected_direct = expected_packages & declared
     resolve = metadata.get("resolve") or {}
     root_id = resolve.get("root")
     root_node = next((node for node in resolve.get("nodes", []) if node["id"] == root_id), None)
