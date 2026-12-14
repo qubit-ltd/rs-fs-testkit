@@ -27,12 +27,12 @@ pub(crate) async fn execute_copy(
     source: Path,
     target: Path,
     options: CopyOptions,
-) -> Result<CopyOutcome, ContractAsyncCopyFailure> {
+) -> Result<CopyOutcome, Box<ContractAsyncCopyFailure>> {
     let mut operation = filesystem
         .begin_copy(source, target, options)
-        .map_err(|failure| ContractAsyncCopyFailure::new(failure, None))?;
+        .map_err(|failure| Box::new(ContractAsyncCopyFailure::new(failure, None)))?;
     match operation.execute().await {
         Ok(outcome) => Ok(outcome),
-        Err(failure) => Err(ContractAsyncCopyFailure::new(failure, Some(operation))),
+        Err(failure) => Err(Box::new(ContractAsyncCopyFailure::new(failure, Some(operation)))),
     }
 }

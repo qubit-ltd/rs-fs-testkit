@@ -209,7 +209,7 @@ impl AsyncFileSystemContractSuite<'_> {
             {
                 use crate::internal::copy_conflict_cleanup_guard::CopyConflictCleanupGuard;
 
-                let mut guard = CopyConflictCleanupGuard::new(failure, &mut self.context.run.cleanup.failures, id);
+                let mut guard = CopyConflictCleanupGuard::new(*failure, &mut self.context.run.cleanup.failures, id);
                 let (abort, state) = {
                     let recovery = guard
                         .failure_mut()

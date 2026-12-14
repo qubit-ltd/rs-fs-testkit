@@ -193,7 +193,7 @@ impl AsyncFileSystemContractSuite<'_> {
         {
             return Err(ContractFailure::with_owned_source("conditional write rejection differs", failure).at(id));
         }
-        finish_expected_write_failure::finish_expected_async_write_failure(failure, id, &mut self.context.run.failures)
+        finish_expected_write_failure::finish_expected_async_write_failure(*failure, id, &mut self.context.run.failures)
             .await?;
         let observed = self.fixture.read_file(&path).await.map_err(|error| {
             ContractFailure::with_source("conditional write rejection observation failed", error).at(id)

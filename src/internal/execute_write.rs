@@ -41,12 +41,12 @@ pub(crate) async fn execute_write(
     path: Path,
     bytes: Vec<u8>,
     options: WriteOptions,
-) -> Result<WriteOutcome, ContractAsyncWriteFailure> {
+) -> Result<WriteOutcome, Box<ContractAsyncWriteFailure>> {
     let mut operation = filesystem
         .begin_write_all(path, bytes, options)
-        .map_err(|failure| ContractAsyncWriteFailure::new(failure, None))?;
+        .map_err(|failure| Box::new(ContractAsyncWriteFailure::new(failure, None)))?;
     match operation.execute().await {
         Ok(outcome) => Ok(outcome),
-        Err(failure) => Err(ContractAsyncWriteFailure::new(failure, Some(operation))),
+        Err(failure) => Err(Box::new(ContractAsyncWriteFailure::new(failure, Some(operation)))),
     }
 }
