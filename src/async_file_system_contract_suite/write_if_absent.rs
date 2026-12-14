@@ -168,7 +168,7 @@ impl AsyncFileSystemContractSuite<'_> {
             return Err(ContractFailure::with_owned_source("conditional write rejection differs", failure).at(id));
         }
         crate::internal::finish_expected_write_failure::finish_expected_async_write_failure(
-            failure,
+            *failure,
             id,
             &mut self.context.run.failures,
         )

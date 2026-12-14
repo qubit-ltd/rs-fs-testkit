@@ -41,7 +41,7 @@ fn test_drop_records_the_original_failure_when_cleanup_is_cancelled() {
         let mut failures = Vec::new();
 
         drop(ExpectedWriteCleanupGuard::new(
-            failure,
+            *failure,
             &mut failures,
             ContractCheckId::WriteCreateConflict,
         ));

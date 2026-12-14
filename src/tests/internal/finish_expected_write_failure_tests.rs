@@ -119,7 +119,7 @@ fn test_async_expected_rejection_retains_a_published_abort_result() {
         .expect_err("IfAbsent must reject the seeded target");
         let mut failures = Vec::new();
 
-        let failure = finish_expected_async_write_failure(failure, ContractCheckId::WriteCreateConflict, &mut failures)
+        let failure = finish_expected_async_write_failure(*failure, ContractCheckId::WriteCreateConflict, &mut failures)
             .await
             .expect_err("a published abort result is not proof of non-publication");
         assert!(
