@@ -23,6 +23,8 @@ class PinnedPreparationTests(unittest.TestCase):
         self.root.mkdir()
         self.source = self.base / "source"
         self.source.mkdir()
+        self.atomic_source = self.base / "atomic-source"
+        self.atomic_source.mkdir()
         self.git_env = {
             **os.environ,
             "GIT_AUTHOR_NAME": "Test",
@@ -40,7 +42,15 @@ class PinnedPreparationTests(unittest.TestCase):
         (self.source / "README.md").write_text("branch moved\n")
         self.commit("branch advanced")
         self.advanced = self.git(self.source, "rev-parse", "HEAD")
-        self.pin(self.candidate)
+        self.git(self.atomic_source, "init", "-b", "candidate")
+        (self.atomic_source / "Cargo.toml").write_text(
+            '[package]\nname = "qubit-atomic"\nversion = "0.19.0"\n'
+        )
+        (self.atomic_source / "README.md").write_text("candidate\n")
+        self.git(self.atomic_source, "add", "Cargo.toml", "README.md")
+        self.git(self.atomic_source, "commit", "-m", "candidate")
+        self.atomic_candidate = self.git(self.atomic_source, "rev-parse", "HEAD")
+        self.pin(self.candidate, self.atomic_candidate)
 
     def git(self, directory, *arguments):
         return subprocess.run(
@@ -55,15 +65,34 @@ class PinnedPreparationTests(unittest.TestCase):
         self.git(self.source, "add", "Cargo.toml", "README.md")
         self.git(self.source, "commit", "-m", message)
 
-    def pin(self, revision):
+    def pin(self, revision, atomic_revision=None, contents=None):
         pin = self.root / module.PIN_FILE
         pin.parent.mkdir(parents=True, exist_ok=True)
-        pin.write_text(f"../rs-fs\t{self.source}\t{revision}\n")
+        if contents is None:
+            contents = (
+                f"../rs-fs\t{self.source}\t{revision}\n"
+                f"../rs-atomic\t{self.atomic_source}\t{atomic_revision}\n"
+            )
+        pin.write_text(contents)
 
     def test_missing_sibling_uses_pinned_sha_after_branch_moves(self):
-        target = module.prepare(self.root)
-        self.assertEqual(module.run_git(target, "rev-parse", "HEAD"), self.candidate)
+        targets = module.prepare(self.root)
+        self.assertEqual(module.run_git(self.root.parent / "rs-fs", "rev-parse", "HEAD"), self.candidate)
         self.assertNotEqual(self.candidate, self.advanced)
+        self.assertEqual(module.run_git(self.root.parent / "rs-atomic", "rev-parse", "HEAD"), self.atomic_candidate)
+        self.assertEqual(len(targets), 2)
+
+    def test_both_pin_rows_are_required_and_duplicate_rows_are_rejected(self):
+        self.pin(self.candidate, contents=f"../rs-fs\t{self.source}\t{self.candidate}\n")
+        with self.assertRaisesRegex(ValueError, "missing pinned"):
+            module.prepare(self.root)
+        self.pin(self.candidate, contents=(
+            f"../rs-fs\t{self.source}\t{self.candidate}\n"
+            f"../rs-fs\t{self.source}\t{self.candidate}\n"
+            f"../rs-atomic\t{self.atomic_source}\t{self.atomic_candidate}\n"
+        ))
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            module.prepare(self.root)
 
     def test_matching_checkout_is_accepted(self):
         target = self.root.parent / "rs-fs"
@@ -75,7 +104,8 @@ class PinnedPreparationTests(unittest.TestCase):
             env=self.git_env,
         )
         self.git(target, "checkout", "--detach", self.candidate)
-        self.assertEqual(module.prepare(self.root), target.resolve())
+        targets = module.prepare(self.root)
+        self.assertEqual(targets[0], target.resolve())
 
     def test_wrong_sha_is_rejected_without_replacing_checkout(self):
         target = self.root.parent / "rs-fs"
