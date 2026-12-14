@@ -100,8 +100,8 @@ impl AsyncFileSystemContractSuite<'_> {
             case.options().clone(),
         )
         .await;
-        let outcome =
-            publication.map_err(|error| ContractFailure::with_owned_source("replacement publication failed", error))?;
+        let outcome = publication
+            .map_err(|error| ContractFailure::with_owned_source("replacement publication failed", *error))?;
         verify_condition(
             outcome.bytes_written().is_none_or(|count| count == bytes.len() as u64),
             id,

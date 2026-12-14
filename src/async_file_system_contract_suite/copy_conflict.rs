@@ -202,7 +202,7 @@ impl AsyncFileSystemContractSuite<'_> {
                 || error.provider() != Some(self.context.properties().info().provider_id())
                 || failure.failure().state() != CopyFailureState::Unchanged
             {
-                return Err(ContractFailure::with_owned_source("copy conflict rejection differs", failure).at(id));
+                return Err(ContractFailure::with_owned_source("copy conflict rejection differs", *failure).at(id));
             }
             if policy == CopyConflictPolicy::Fail
                 && failure.operation().is_some_and(|operation| operation.has_recovery())
@@ -246,7 +246,7 @@ impl AsyncFileSystemContractSuite<'_> {
             }
         } else {
             let outcome = result
-                .map_err(|error| ContractFailure::with_owned_source("copy conflict execution failed", error).at(id))?;
+                .map_err(|error| ContractFailure::with_owned_source("copy conflict execution failed", *error).at(id))?;
             match policy {
                 CopyConflictPolicy::Skip => verify_condition(
                     single_file_copy_skipped(outcome.stats()),

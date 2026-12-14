@@ -123,7 +123,7 @@ impl AsyncFileSystemContractSuite<'_> {
             options,
         )
         .await
-        .map_err(|error| ContractFailure::with_owned_source("native copy execution failed", error).at(id))?;
+        .map_err(|error| ContractFailure::with_owned_source("native copy execution failed", *error).at(id))?;
         verify_condition(
             outcome.method() == CopyMethod::Native && !outcome.used_fallback(),
             id,

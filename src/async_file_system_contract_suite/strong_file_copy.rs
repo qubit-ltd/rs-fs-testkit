@@ -106,7 +106,7 @@ impl AsyncFileSystemContractSuite<'_> {
                 || error.provider() != Some(self.context.properties().info().provider_id())
                 || failure.failure().state() != CopyFailureState::Unchanged
             {
-                return Err(ContractFailure::with_owned_source("strong copy rejection differs", failure).at(id));
+                return Err(ContractFailure::with_owned_source("strong copy rejection differs", *failure).at(id));
             }
             self.context
                 .record_check(id, Some(capability), ContractCheckOutcome::RejectedAsExpected);
@@ -198,7 +198,7 @@ impl AsyncFileSystemContractSuite<'_> {
             options,
         )
         .await
-        .map_err(|error| ContractFailure::with_owned_source("strong copy execution failed", error).at(id))?;
+        .map_err(|error| ContractFailure::with_owned_source("strong copy execution failed", *error).at(id))?;
         let achieved = match scenario {
             CopyScenario::AtomicFile => outcome.atomicity() == AchievedAtomicity::Atomic,
             CopyScenario::DurableFile => outcome.durable(),

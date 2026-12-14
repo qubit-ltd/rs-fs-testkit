@@ -92,7 +92,7 @@ impl AsyncFileSystemContractSuite<'_> {
                 || failure.failure().state() != CopyFailureState::Unchanged
             {
                 return Err(
-                    ContractFailure::with_owned_source("server-side rejection context differs", failure).at(id),
+                    ContractFailure::with_owned_source("server-side rejection context differs", *failure).at(id),
                 );
             }
             self.context
@@ -166,7 +166,7 @@ impl AsyncFileSystemContractSuite<'_> {
             options,
         )
         .await
-        .map_err(|error| ContractFailure::with_owned_source("server-side execution failed", error).at(id))?;
+        .map_err(|error| ContractFailure::with_owned_source("server-side execution failed", *error).at(id))?;
         verify_condition(
             outcome.method() == CopyMethod::ServerSide && !outcome.used_fallback(),
             id,
