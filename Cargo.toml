@@ -2,7 +2,7 @@
 name = "qubit-fs-testkit"
 version = "0.9.3"
 edition = "2024"
-rust-version = "1.94"
+rust-version = "1.100.1"
 authors = ["Haixing Hu <starfish.hu@gmail.com>"]
 license = "Apache-2.0"
 repository = "https://github.com/qubit-ltd/rs-fs-testkit"
@@ -37,6 +37,7 @@ async = ["qubit-fs/async"]
 [dependencies]
 qubit-fs = { version = "^0.4", path = "../rs-fs", default-features = false }
 qubit-io = "^0.19"
+qubit-atomic = { version = "0.19.0", path = "../rs-atomic" }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(coverage)'] }

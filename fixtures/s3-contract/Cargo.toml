@@ -2,13 +2,14 @@
 name = "qubit-fs-s3-contract"
 version = "0.0.0"
 edition = "2024"
-rust-version = "1.94"
+rust-version = "1.100.1"
 publish = false
 
 [dependencies]
 qubit-fs = { version = "^0.4", path = "../../../rs-fs", default-features = false, features = ["async"] }
 
 qubit-io = "^0.19"
+qubit-atomic = { version = "0.19.0", path = "../../../rs-atomic" }
 
 object_store = { version = "^0.14", features = ["aws"] }
 bytes = "^1.11"
