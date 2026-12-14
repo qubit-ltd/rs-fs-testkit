@@ -129,7 +129,7 @@ mod asynchronous_defaults {
 
     /// Resolves an immediately-ready fixture future without an async runtime.
     fn poll_fixture_future<T>(future: FixtureFuture<'_, T>) -> FixtureResult<T> {
-        let mut future = Box::pin(future);
+        let mut future = std::pin::pin!(future);
         let waker = Waker::noop();
         let mut context = Context::from_waker(waker);
         match future.as_mut().poll(&mut context) {

@@ -209,7 +209,7 @@ impl AsyncFileSystemFixture for CleanupFixture {
 
 /// Polls a future that must finish after the provider gate has been released.
 fn ready<T>(future: impl Future<Output = T>) -> T {
-    let mut future = Box::pin(future);
+    let mut future = std::pin::pin!(future);
     match future.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
         Poll::Ready(value) => value,
         Poll::Pending => panic!("released cleanup must finish without another suspension"),

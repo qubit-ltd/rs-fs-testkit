@@ -287,7 +287,7 @@ fn test_copy_cancellation_abort_unwind_retains_writer_for_retry() {
     fixture.suspend_writer_abort();
     let mut suite = AsyncFileSystemContractSuite::new(&fixture);
     let unwind = catch_unwind(AssertUnwindSafe(|| {
-        let mut check = Box::pin(suite.run_check(ContractCheckId::AsyncCopyCancelCommit));
+        let mut check = std::pin::pin!(suite.run_check(ContractCheckId::AsyncCopyCancelCommit));
         let mut context = Context::from_waker(Waker::noop());
         for _ in 0..64 {
             assert!(matches!(check.as_mut().poll(&mut context), Poll::Pending));
@@ -332,7 +332,7 @@ fn test_write_cancellation_abort_unwind_retains_writer_for_retry() {
     fixture.suspend_writer_abort();
     let mut suite = AsyncFileSystemContractSuite::new(&fixture);
     let unwind = catch_unwind(AssertUnwindSafe(|| {
-        let mut check = Box::pin(suite.run_check(ContractCheckId::WriteCancelCommit));
+        let mut check = std::pin::pin!(suite.run_check(ContractCheckId::WriteCancelCommit));
         let mut context = Context::from_waker(Waker::noop());
         for _ in 0..64 {
             assert!(matches!(check.as_mut().poll(&mut context), Poll::Pending));
