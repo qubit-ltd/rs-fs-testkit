@@ -27,6 +27,10 @@
 
 #![deny(missing_docs)]
 
+/// Atomic storage used by the asynchronous contract registration macro.
+#[doc(hidden)]
+pub use qubit_atomic::Atomic as __AsyncContractAtomic;
+
 #[cfg(feature = "async")]
 mod async_copy_cancellation_stage;
 #[cfg(feature = "async")]

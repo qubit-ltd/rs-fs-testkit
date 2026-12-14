@@ -126,7 +126,7 @@ macro_rules! register_async_file_system_contract_tests {
                         let required: Vec<$crate::ContractCheckId> = ($required_checks)(phase);
                         let fixture = ($fixture)();
                         let completed = ::std::sync::Arc::new(
-                            ::std::sync::atomic::AtomicBool::new(false),
+                            $crate::__AsyncContractAtomic::new(false),
                         );
                         let completion = ::std::sync::Arc::clone(&completed);
                         ($runner)(async move {
@@ -134,10 +134,10 @@ macro_rules! register_async_file_system_contract_tests {
                                 let mut suite = $crate::AsyncFileSystemContractSuite::new(&fixture);
                                 suite.run_contract(phase).await.assert_satisfied_with(&required);
                             }
-                            completion.store(true, ::std::sync::atomic::Ordering::Release);
+                            completion.store(true);
                         });
                         assert!(
-                            completed.load(::std::sync::atomic::Ordering::Acquire),
+                            completed.load(),
                             "[fs-testkit:runner/incomplete] phase {:?}: runner returned before contract assertions completed",
                             phase
                         );
