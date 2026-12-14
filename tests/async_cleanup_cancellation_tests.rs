@@ -9,14 +9,12 @@
 
 #![cfg(feature = "async")]
 
+use qubit_atomic::Atomic;
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::future::poll_fn;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
 use std::task::Waker;
@@ -58,18 +56,18 @@ use qubit_fs_testkit::FixtureSupport;
 /// Shared native state independent of the facade and suite resource ledger.
 struct State {
     entries: Mutex<BTreeSet<String>>,
-    paused: AtomicBool,
-    calls: AtomicUsize,
+    paused: Atomic<bool>,
+    calls: Atomic<usize>,
     pause_at: usize,
-    fail_delete_once: AtomicBool,
+    fail_delete_once: Atomic<bool>,
 }
 
 impl State {
     /// Waits at one selected provider call until the test releases the gate.
     async fn checkpoint(&self) {
-        let call = self.calls.fetch_add(1, Ordering::Relaxed);
+        let call = self.calls.relaxed().fetch_inc();
         poll_fn(|_| {
-            if call == self.pause_at && self.paused.load(Ordering::Relaxed) {
+            if call == self.pause_at && self.paused.load_relaxed() {
                 Poll::Pending
             } else {
                 Poll::Ready(())
@@ -129,7 +127,7 @@ impl AsyncFileSystemSpi for CleanupSpi {
     fn delete_file<'a>(&'a self, request: DeleteFileRequest<'a>) -> SpiFuture<'a, FsResult<DeleteOutcome>> {
         Box::pin(async move {
             self.0.checkpoint().await;
-            if self.0.fail_delete_once.swap(false, Ordering::Relaxed) {
+            if self.0.fail_delete_once.relaxed().swap(false) {
                 return Err(FsError::new(
                     FsErrorKind::PermissionDenied,
                     FsOperation::Delete,
@@ -162,10 +160,10 @@ impl CleanupFixture {
     fn new(pause_at: usize) -> Self {
         let state = Arc::new(State {
             entries: Mutex::new(BTreeSet::new()),
-            paused: AtomicBool::new(true),
-            calls: AtomicUsize::new(0),
+            paused: Atomic::<bool>::new(true),
+            calls: Atomic::<usize>::new(0),
             pause_at,
-            fail_delete_once: AtomicBool::new(false),
+            fail_delete_once: Atomic::<bool>::new(false),
         });
         let filesystem = AsyncFileSystem::from_spi(CleanupSpi(Arc::clone(&state))).expect("valid cleanup facade");
         Self { state, filesystem }
@@ -235,7 +233,7 @@ fn test_finish_retries_every_resource_after_cancellation() {
             "cleanup did not reach pause {pause_at}"
         );
         drop(cleanup);
-        fixture.state.paused.store(false, Ordering::Relaxed);
+        fixture.state.paused.store_relaxed(false);
         ready(suite.finish());
         assert!(fixture.state.entries.lock().expect("state lock").is_empty());
     }
@@ -255,11 +253,11 @@ fn test_cancelled_run_retains_report_and_rejects_restart() {
     assert!(suite.run().was_interrupted());
     assert_eq!(suite.run().report().checks().len(), 1);
     assert!(!suite.run().requirements_satisfied());
-    let calls = fixture.state.calls.load(Ordering::Relaxed);
+    let calls = fixture.state.calls.load_relaxed();
     let result = ready(suite.run_contract(testkit::FileSystemContract::ErrorContext));
     assert!(!result.failures().is_empty());
-    assert_eq!(fixture.state.calls.load(Ordering::Relaxed), calls);
-    fixture.state.paused.store(false, Ordering::Relaxed);
+    assert_eq!(fixture.state.calls.load_relaxed(), calls);
+    fixture.state.paused.store_relaxed(false);
     ready(suite.finish());
     assert!(suite.run().was_interrupted());
     assert!(!suite.run().requirements_satisfied());
@@ -271,7 +269,7 @@ fn test_cancelled_run_retains_report_and_rejects_restart() {
 #[test]
 fn test_cleanup_failure_survives_later_cancellation() {
     let fixture = CleanupFixture::new(2);
-    fixture.state.fail_delete_once.store(true, Ordering::Relaxed);
+    fixture.state.fail_delete_once.store_relaxed(true);
     let mut suite = AsyncFileSystemContractSuite::new(&fixture);
     for name in ["first", "second"] {
         ready(suite.required_seed(name, b"owned", "failure retention"));
@@ -283,7 +281,7 @@ fn test_cleanup_failure_survives_later_cancellation() {
     ));
     drop(cleanup);
     assert_eq!(suite.run().cleanup().failures().len(), 1);
-    fixture.state.paused.store(false, Ordering::Relaxed);
+    fixture.state.paused.store_relaxed(false);
     ready(suite.finish());
     assert_eq!(suite.run().cleanup().failures().len(), 1);
     assert!(suite.run().cleanup().completed());

@@ -9,13 +9,13 @@
 
 mod common;
 
+use qubit_atomic::Atomic;
 #[cfg(feature = "async")]
 use std::future::Future;
 #[cfg(feature = "async")]
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicUsize;
 #[cfg(feature = "async")]
 use std::task::Context;
 #[cfg(feature = "async")]
@@ -174,7 +174,7 @@ struct RandomFixture {
     file_system: FileSystem,
     current: Arc<Mutex<Arc<[u8]>>>,
     supported: bool,
-    replacement_calls: Arc<AtomicUsize>,
+    replacement_calls: Arc<Atomic<usize>>,
 }
 
 impl RandomFixture {
@@ -203,7 +203,7 @@ impl RandomFixture {
             file_system,
             current,
             supported,
-            replacement_calls: Arc::new(AtomicUsize::new(0)),
+            replacement_calls: Arc::new(Atomic::<usize>::new(0)),
         }
     }
 }
@@ -228,7 +228,7 @@ impl FileSystemFixture for RandomFixture {
         Ok(FixtureSupport::Supported(self.path(relative)?))
     }
     fn replace_random_access_path(&self, _path: &Path, bytes: &[u8]) -> FixtureResult<FixtureSupport<()>> {
-        self.replacement_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.replacement_calls.seq_cst().fetch_inc();
         *self.current.lock().expect("fixture state") = Arc::from(bytes);
         Ok(FixtureSupport::Supported(()))
     }
@@ -690,7 +690,7 @@ fn test_random_access_checks_have_distinct_ids_and_default_to_skipped() {
 struct NoReadRandomFixture {
     inner: MemoryFixture,
     declaration: FixtureSupport<bool>,
-    declaration_calls: Arc<std::sync::atomic::AtomicUsize>,
+    declaration_calls: Arc<Atomic<usize>>,
 }
 
 impl FileSystemFixture for NoReadRandomFixture {
@@ -704,7 +704,7 @@ impl FileSystemFixture for NoReadRandomFixture {
         self.inner.teardown()
     }
     fn random_access_operation(&self) -> FixtureSupport<bool> {
-        self.declaration_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.declaration_calls.seq_cst().fetch_inc();
         self.declaration.clone()
     }
     fn seed_file(&self, _: &str, _: &[u8]) -> FixtureResult<FixtureSupport<Path>> {
@@ -722,7 +722,7 @@ fn test_random_access_checks_are_not_applicable_without_read() {
         FixtureSupport::Supported(false),
         FixtureSupport::Supported(true),
     ] {
-        let declaration_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let declaration_calls = Arc::new(Atomic::<usize>::new(0));
         let fixture = NoReadRandomFixture {
             inner: MemoryFixture::without_operation_capabilities(),
             declaration,
@@ -754,7 +754,7 @@ fn test_random_access_checks_are_not_applicable_without_read() {
                 other => panic!("{id} should be not applicable, got {other:?}"),
             }
         }
-        assert_eq!(declaration_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(declaration_calls.load_seq_cst(), 0);
     }
 }
 
@@ -1047,7 +1047,7 @@ fn test_random_access_zero_range_limit_skips_content_and_identity_evidence() {
         assert!(!run.requirements_satisfied_with(&[id]));
         assert!(!run.all_applicable_checks_verified());
     }
-    assert_eq!(fixture.replacement_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert_eq!(fixture.replacement_calls.load_seq_cst(), 0);
 
     let open_error =
         RandomFixture::with_open_options(true, false, FileSystemLimit::Maximum(0), Some(FsErrorKind::Io), None);
@@ -1484,7 +1484,7 @@ fn test_async_random_access_cancel_outer_future_drop_disarms_probe() {
 struct AsyncNoReadRandomFixture {
     inner: common::AsyncMemoryFixture,
     declaration: FixtureSupport<bool>,
-    declaration_calls: Arc<std::sync::atomic::AtomicUsize>,
+    declaration_calls: Arc<Atomic<usize>>,
 }
 
 #[cfg(feature = "async")]
@@ -1499,7 +1499,7 @@ impl AsyncFileSystemFixture for AsyncNoReadRandomFixture {
         self.inner.teardown()
     }
     fn random_access_operation(&self) -> FixtureSupport<bool> {
-        self.declaration_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.declaration_calls.seq_cst().fetch_inc();
         self.declaration.clone()
     }
     fn seed_file<'a>(&'a self, _: &'a str, _: &'a [u8]) -> FixtureFuture<'a, FixtureSupport<Path>> {
@@ -1524,7 +1524,7 @@ fn test_async_random_access_checks_are_not_applicable_without_read() {
         FixtureSupport::Supported(false),
         FixtureSupport::Supported(true),
     ] {
-        let declaration_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let declaration_calls = Arc::new(Atomic::<usize>::new(0));
         let fixture = AsyncNoReadRandomFixture {
             inner: common::AsyncMemoryFixture::without_operation_capabilities(),
             declaration,
@@ -1557,7 +1557,7 @@ fn test_async_random_access_checks_are_not_applicable_without_read() {
                 other => panic!("{id} should be not applicable, got {other:?}"),
             }
         }
-        assert_eq!(declaration_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(declaration_calls.load_seq_cst(), 0);
     }
 }
 

@@ -10,14 +10,12 @@
 
 mod common;
 
+use qubit_atomic::Atomic;
 use std::future::Future;
 use std::future::poll_fn;
 use std::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
 use std::pin::Pin;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
 use std::task::Waker;
@@ -42,7 +40,7 @@ use self::common::async_memory_file_system::run_controlled;
 
 struct FailTeardownOnce {
     inner: MemoryFixture,
-    fail: AtomicBool,
+    fail: Atomic<bool>,
 }
 
 impl FileSystemFixture for FailTeardownOnce {
@@ -55,7 +53,7 @@ impl FileSystemFixture for FailTeardownOnce {
     }
 
     fn teardown(&self) -> FixtureResult<()> {
-        if self.fail.swap(false, Ordering::Relaxed) {
+        if self.fail.relaxed().swap(false) {
             Err(FixtureError::new("injected one-time teardown failure"))
         } else {
             Ok(())
@@ -65,12 +63,12 @@ impl FileSystemFixture for FailTeardownOnce {
 
 struct PendingTeardownOnce {
     inner: AsyncMemoryFixture,
-    calls: AtomicUsize,
+    calls: Atomic<usize>,
 }
 
 struct FailAsyncTeardownOnce {
     inner: AsyncMemoryFixture,
-    fail: AtomicBool,
+    fail: Atomic<bool>,
 }
 
 impl AsyncFileSystemFixture for FailAsyncTeardownOnce {
@@ -83,7 +81,7 @@ impl AsyncFileSystemFixture for FailAsyncTeardownOnce {
     }
 
     fn teardown(&self) -> FixtureFuture<'_, ()> {
-        if self.fail.swap(false, Ordering::Relaxed) {
+        if self.fail.relaxed().swap(false) {
             Box::pin(async { Err(FixtureError::new("injected async teardown failure")) })
         } else {
             Box::pin(async { Ok(()) })
@@ -101,7 +99,7 @@ impl AsyncFileSystemFixture for PendingTeardownOnce {
     }
 
     fn teardown(&self) -> FixtureFuture<'_, ()> {
-        if self.calls.fetch_add(1, Ordering::Relaxed) == 0 {
+        if self.calls.relaxed().fetch_inc() == 0 {
             Box::pin(poll_fn(|_| Poll::Pending))
         } else {
             Box::pin(async { Ok(()) })
@@ -144,7 +142,7 @@ fn test_sync_finish_closes_seed_and_required_seed_before_fixture_hooks() {
 fn test_cleanup_failure_keeps_preparation_closed_and_finish_can_be_retried() {
     let fixture = FailTeardownOnce {
         inner: MemoryFixture::without_delete(),
-        fail: AtomicBool::new(true),
+        fail: Atomic::<bool>::new(true),
     };
     let mut suite = FileSystemContractSuite::new(&fixture);
     let _ = suite.seed("before-finish", b"data");
@@ -252,7 +250,7 @@ fn test_async_finish_closes_required_seed_and_run_entries_before_fixture_path_ma
 fn test_async_cancelled_finish_keeps_preparation_closed_and_can_be_retried() {
     let fixture = PendingTeardownOnce {
         inner: AsyncMemoryFixture::new(),
-        calls: AtomicUsize::new(0),
+        calls: Atomic::<usize>::new(0),
     };
     let mut suite = AsyncFileSystemContractSuite::new(&fixture);
     let mut finish = Box::pin(suite.finish());
@@ -274,7 +272,7 @@ fn test_async_failed_finish_keeps_required_seed_closed_and_can_be_retried() {
     run_controlled(async {
         let fixture = FailAsyncTeardownOnce {
             inner: AsyncMemoryFixture::new(),
-            fail: AtomicBool::new(true),
+            fail: Atomic::<bool>::new(true),
         };
         let mut suite = AsyncFileSystemContractSuite::new(&fixture);
         assert!(catch_unwind(AssertUnwindSafe(|| run_controlled(suite.finish()))).is_err());

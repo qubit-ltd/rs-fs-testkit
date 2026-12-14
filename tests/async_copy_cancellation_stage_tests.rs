@@ -7,9 +7,8 @@
 // =============================================================================
 #![cfg(feature = "async")]
 
+use qubit_atomic::Atomic;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 
 pub use ::qubit_fs_testkit;
 use qubit_fs::path::Path;
@@ -39,7 +38,7 @@ struct AsyncCopyCancellationFixture {
     disarm_before_execution: bool,
     recovery_snapshot_failure: Option<RecoverySnapshotFailure>,
     target: Mutex<Option<Path>>,
-    target_exists_calls: AtomicUsize,
+    target_exists_calls: Atomic<usize>,
 }
 
 impl AsyncFileSystemFixture for AsyncCopyCancellationFixture {
@@ -54,7 +53,7 @@ impl AsyncFileSystemFixture for AsyncCopyCancellationFixture {
     fn exists_out_of_band<'a>(&'a self, path: &'a Path) -> FixtureFuture<'a, FixtureSupport<bool>> {
         let is_target = self.target.lock().expect("target lock").as_ref() == Some(path);
         if is_target {
-            let call = self.target_exists_calls.fetch_add(1, Ordering::Relaxed);
+            let call = self.target_exists_calls.relaxed().fetch_inc();
             if call != 0 && matches!(self.recovery_snapshot_failure, Some(RecoverySnapshotFailure::Existence)) {
                 return Box::pin(async { Ok(FixtureSupport::Unsupported) });
             }
@@ -84,7 +83,7 @@ impl AsyncFileSystemFixture for AsyncCopyCancellationFixture {
             let prepared = self.inner.prepare_copy_cancellation(stage, relative).await?;
             if let FixtureSupport::Supported(probe) = &prepared {
                 *self.target.lock().expect("target lock") = Some(probe.case().target().clone());
-                self.target_exists_calls.store(0, Ordering::Relaxed);
+                self.target_exists_calls.store_relaxed(0);
                 if self.disarm_before_execution {
                     probe.disarm()?;
                 }
@@ -120,7 +119,7 @@ fn test_async_copy_cancellation_reports_probe_disarmed_before_acknowledgement() 
         disarm_before_execution: true,
         recovery_snapshot_failure: None,
         target: Mutex::new(None),
-        target_exists_calls: AtomicUsize::new(0),
+        target_exists_calls: Atomic::<usize>::new(0),
     };
     run_controlled(async {
         let mut suite = AsyncFileSystemContractSuite::new(&fixture);
@@ -159,7 +158,7 @@ fn test_async_copy_cancellation_reports_unavailable_recovery_snapshots() {
             disarm_before_execution: false,
             recovery_snapshot_failure: Some(failure_mode),
             target: Mutex::new(None),
-            target_exists_calls: AtomicUsize::new(0),
+            target_exists_calls: Atomic::<usize>::new(0),
         };
         run_controlled(async {
             let mut suite = AsyncFileSystemContractSuite::new(&fixture);

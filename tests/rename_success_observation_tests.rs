@@ -7,11 +7,10 @@
 // =============================================================================
 //! Independent observations for successful and conflicting rename checks.
 
+use qubit_atomic::Atomic;
 pub use ::qubit_fs_testkit;
 mod common;
 
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 
 use common::MemoryFixture;
 use qubit_fs::FileSystem;
@@ -31,8 +30,8 @@ struct SyncFixture {
     failed_read: Option<usize>,
     wrong_read: Option<usize>,
     wrong_exists: Option<usize>,
-    reads: AtomicUsize,
-    exists: AtomicUsize,
+    reads: Atomic<usize>,
+    exists: Atomic<usize>,
 }
 
 impl SyncFixture {
@@ -44,8 +43,8 @@ impl SyncFixture {
             failed_read: None,
             wrong_read: None,
             wrong_exists: None,
-            reads: AtomicUsize::new(0),
-            exists: AtomicUsize::new(0),
+            reads: Atomic::<usize>::new(0),
+            exists: Atomic::<usize>::new(0),
         }
     }
 }
@@ -64,7 +63,7 @@ impl FileSystemFixture for SyncFixture {
         self.inner.seed_file(relative, bytes)
     }
     fn read_file(&self, path: &Path) -> FixtureResult<FixtureSupport<Vec<u8>>> {
-        let call = self.reads.fetch_add(1, Ordering::SeqCst) + 1;
+        let call = self.reads.seq_cst().fetch_inc() + 1;
         if self.failed_read == Some(call) {
             return Err(FixtureError::new("injected read observation failure"));
         }
@@ -78,7 +77,7 @@ impl FileSystemFixture for SyncFixture {
         }
     }
     fn exists_out_of_band(&self, path: &Path) -> FixtureResult<FixtureSupport<bool>> {
-        let call = self.exists.fetch_add(1, Ordering::SeqCst) + 1;
+        let call = self.exists.seq_cst().fetch_inc() + 1;
         if self.wrong_exists == Some(call) {
             return Ok(FixtureSupport::Supported(true));
         }
@@ -193,13 +192,12 @@ mod asynchronous {
     use qubit_fs_testkit::AsyncFileSystemFixture;
     use qubit_fs_testkit::FixtureFuture;
 
-    use super::AtomicUsize;
+    use super::Atomic;
     use super::ContractCheckId;
     use super::ContractCheckOutcome;
     use super::FixtureError;
     use super::FixtureResult;
     use super::FixtureSupport;
-    use super::Ordering;
     use super::Path;
     use crate::common::AsyncMemoryFixture;
     use crate::common::async_memory_file_system::run_controlled;
@@ -211,8 +209,8 @@ mod asynchronous {
         failed_read: Option<usize>,
         wrong_read: Option<usize>,
         wrong_exists: Option<usize>,
-        reads: AtomicUsize,
-        exists: AtomicUsize,
+        reads: Atomic<usize>,
+        exists: Atomic<usize>,
     }
 
     impl AsyncFixture {
@@ -224,8 +222,8 @@ mod asynchronous {
                 failed_read: None,
                 wrong_read: None,
                 wrong_exists: None,
-                reads: AtomicUsize::new(0),
-                exists: AtomicUsize::new(0),
+                reads: Atomic::<usize>::new(0),
+                exists: Atomic::<usize>::new(0),
             }
         }
     }
@@ -241,7 +239,7 @@ mod asynchronous {
             self.inner.seed_file(relative, bytes)
         }
         fn read_file<'a>(&'a self, path: &'a Path) -> FixtureFuture<'a, FixtureSupport<Vec<u8>>> {
-            let call = self.reads.fetch_add(1, Ordering::SeqCst) + 1;
+            let call = self.reads.seq_cst().fetch_inc() + 1;
             if self.failed_read == Some(call) {
                 return Box::pin(async { Err(FixtureError::new("injected read observation failure")) });
             }
@@ -255,7 +253,7 @@ mod asynchronous {
             }
         }
         fn exists_out_of_band<'a>(&'a self, path: &'a Path) -> FixtureFuture<'a, FixtureSupport<bool>> {
-            let call = self.exists.fetch_add(1, Ordering::SeqCst) + 1;
+            let call = self.exists.seq_cst().fetch_inc() + 1;
             if self.wrong_exists == Some(call) {
                 return Box::pin(async { Ok(FixtureSupport::Supported(true)) });
             }

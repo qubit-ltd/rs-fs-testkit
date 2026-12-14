@@ -9,9 +9,8 @@
 
 mod common;
 
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 
+use qubit_atomic::Atomic;
 pub use ::qubit_fs_testkit;
 use qubit_fs::FileSystem;
 use qubit_fs::error::FsError;
@@ -223,7 +222,7 @@ enum ObservationMode {
 
 struct SyncObservationFixture {
     inner: MemoryFixture,
-    calls: AtomicUsize,
+    calls: Atomic<usize>,
     mode: ObservationMode,
 }
 
@@ -237,7 +236,7 @@ impl FileSystemFixture for SyncObservationFixture {
     }
 
     fn exists_out_of_band(&self, path: &Path) -> FixtureResult<FixtureSupport<bool>> {
-        let call = self.calls.fetch_add(1, Ordering::SeqCst);
+        let call = self.calls.seq_cst().fetch_inc();
         if call < 4 || (matches!(self.mode, ObservationMode::Error) && call < 6) {
             return self.inner.exists_out_of_band(path);
         }
@@ -259,7 +258,7 @@ fn test_sync_directory_rejection_requires_independent_observation() {
     for mode in [ObservationMode::Unsupported, ObservationMode::Error] {
         let fixture = SyncObservationFixture {
             inner: MemoryFixture::new(),
-            calls: AtomicUsize::new(0),
+            calls: Atomic::<usize>::new(0),
             mode,
         };
         let mut suite = FileSystemContractSuite::new(&fixture);
@@ -269,7 +268,7 @@ fn test_sync_directory_rejection_requires_independent_observation() {
             ObservationMode::Unsupported => {
                 assert!(run.failures().is_empty());
                 assert_eq!(
-                    fixture.calls.load(Ordering::SeqCst),
+                    fixture.calls.load_seq_cst(),
                     8,
                     "both paths must be observed before and after rejection",
                 );
@@ -291,8 +290,7 @@ fn test_sync_directory_rejection_requires_independent_observation() {
 
 #[cfg(feature = "async")]
 mod asynchronous {
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
+    use qubit_atomic::Atomic;
 
     use qubit_fs::AsyncFileSystem;
     use qubit_fs::error::FsError;
@@ -438,7 +436,7 @@ mod asynchronous {
 
     struct AsyncObservationFixture {
         inner: AsyncMemoryFixture,
-        calls: AtomicUsize,
+        calls: Atomic<usize>,
         mode: ObservationMode,
     }
 
@@ -452,7 +450,7 @@ mod asynchronous {
         }
 
         fn exists_out_of_band<'a>(&'a self, path: &'a Path) -> FixtureFuture<'a, FixtureSupport<bool>> {
-            let call = self.calls.fetch_add(1, Ordering::SeqCst);
+            let call = self.calls.seq_cst().fetch_inc();
             if call < 4 || (matches!(self.mode, ObservationMode::Error) && call < 6) {
                 return self.inner.exists_out_of_band(path);
             }
@@ -552,7 +550,7 @@ mod asynchronous {
             for mode in [ObservationMode::Unsupported, ObservationMode::Error] {
                 let fixture = AsyncObservationFixture {
                     inner: AsyncMemoryFixture::new(),
-                    calls: AtomicUsize::new(0),
+                    calls: Atomic::<usize>::new(0),
                     mode,
                 };
                 let mut suite = AsyncFileSystemContractSuite::new(&fixture);
@@ -562,7 +560,7 @@ mod asynchronous {
                     ObservationMode::Unsupported => {
                         assert!(run.failures().is_empty());
                         assert_eq!(
-                            fixture.calls.load(Ordering::SeqCst),
+                            fixture.calls.load_seq_cst(),
                             8,
                             "both paths must be observed before and after rejection",
                         );

@@ -9,9 +9,8 @@
 
 mod common;
 
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 
+use qubit_atomic::Atomic;
 pub use ::qubit_fs_testkit;
 use common::MemoryFixture;
 use qubit_fs::metadata::FileSystemCapability;
@@ -37,8 +36,8 @@ struct ObservationFixture {
     unsupported_exists_call: Option<usize>,
     appeared_exists_call: Option<usize>,
     failed_exists_call: Option<usize>,
-    read_calls: AtomicUsize,
-    exists_calls: AtomicUsize,
+    read_calls: Atomic<usize>,
+    exists_calls: Atomic<usize>,
 }
 
 impl ObservationFixture {
@@ -60,8 +59,8 @@ impl ObservationFixture {
             unsupported_exists_call,
             appeared_exists_call,
             failed_exists_call,
-            read_calls: AtomicUsize::new(0),
-            exists_calls: AtomicUsize::new(0),
+            read_calls: Atomic::<usize>::new(0),
+            exists_calls: Atomic::<usize>::new(0),
         }
     }
 }
@@ -84,7 +83,7 @@ impl FileSystemFixture for ObservationFixture {
         }
     }
     fn read_file(&self, path: &Path) -> FixtureResult<FixtureSupport<Vec<u8>>> {
-        let call = self.read_calls.fetch_add(1, Ordering::Relaxed) + 1;
+        let call = self.read_calls.relaxed().fetch_inc() + 1;
         if self.failed_read_call == Some(call) {
             return Err(FixtureError::new("injected read observation failure"));
         }
@@ -97,7 +96,7 @@ impl FileSystemFixture for ObservationFixture {
         self.inner.read_file(path)
     }
     fn exists_out_of_band(&self, path: &Path) -> FixtureResult<FixtureSupport<bool>> {
-        let call = self.exists_calls.fetch_add(1, Ordering::Relaxed) + 1;
+        let call = self.exists_calls.relaxed().fetch_inc() + 1;
         if self.failed_exists_call == Some(call) {
             return Err(FixtureError::new("injected existence observation failure"));
         }
@@ -214,7 +213,7 @@ fn test_rename_rejection_pre_observation_errors_fail_and_seed_gaps_are_unverifie
 /// checker's detection path and does not claim an SPI side effect occurred.
 struct ChangedSnapshotFixture {
     inner: MemoryFixture,
-    reads: AtomicUsize,
+    reads: Atomic<usize>,
 }
 
 impl FileSystemFixture for ChangedSnapshotFixture {
@@ -236,7 +235,7 @@ impl FileSystemFixture for ChangedSnapshotFixture {
 
     fn read_file(&self, path: &Path) -> FixtureResult<FixtureSupport<Vec<u8>>> {
         let snapshot = self.inner.read_file(path)?;
-        if self.reads.fetch_add(1, Ordering::Relaxed) == 1 {
+        if self.reads.relaxed().fetch_inc() == 1 {
             return Ok(FixtureSupport::Supported(b"changed snapshot".to_vec()));
         }
         Ok(snapshot)
@@ -251,7 +250,7 @@ impl FileSystemFixture for ChangedSnapshotFixture {
 fn test_rename_rejection_checker_detects_changed_independent_snapshot() {
     let fixture = ChangedSnapshotFixture {
         inner: MemoryFixture::without_operation_capabilities(),
-        reads: AtomicUsize::new(0),
+        reads: Atomic::<usize>::new(0),
     };
     let mut suite = FileSystemContractSuite::new(&fixture);
     let run = suite.run_check(ContractCheckId::RenameBasic);
@@ -274,8 +273,7 @@ fn test_rename_rejection_checker_detects_target_appearance_in_independent_snapsh
 
 #[cfg(feature = "async")]
 mod asynchronous {
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
+    use qubit_atomic::Atomic;
 
     use qubit_fs::metadata::FileSystemCapability;
     use qubit_fs::path::Path;
@@ -301,8 +299,8 @@ mod asynchronous {
         unsupported_exists_call: Option<usize>,
         appeared_exists_call: Option<usize>,
         failed_exists_call: Option<usize>,
-        read_calls: AtomicUsize,
-        exists_calls: AtomicUsize,
+        read_calls: Atomic<usize>,
+        exists_calls: Atomic<usize>,
     }
 
     impl AsyncObservationFixture {
@@ -324,8 +322,8 @@ mod asynchronous {
                 unsupported_exists_call,
                 appeared_exists_call,
                 failed_exists_call,
-                read_calls: AtomicUsize::new(0),
-                exists_calls: AtomicUsize::new(0),
+                read_calls: Atomic::<usize>::new(0),
+                exists_calls: Atomic::<usize>::new(0),
             }
         }
     }
@@ -348,7 +346,7 @@ mod asynchronous {
             }
         }
         fn read_file<'a>(&'a self, path: &'a Path) -> FixtureFuture<'a, FixtureSupport<Vec<u8>>> {
-            let call = self.read_calls.fetch_add(1, Ordering::Relaxed) + 1;
+            let call = self.read_calls.relaxed().fetch_inc() + 1;
             if self.failed_read_call == Some(call) {
                 Box::pin(async { Err(FixtureError::new("injected async read observation failure")) })
             } else if self.unsupported_read_call == Some(call) {
@@ -360,7 +358,7 @@ mod asynchronous {
             }
         }
         fn exists_out_of_band<'a>(&'a self, path: &'a Path) -> FixtureFuture<'a, FixtureSupport<bool>> {
-            let call = self.exists_calls.fetch_add(1, Ordering::Relaxed) + 1;
+            let call = self.exists_calls.relaxed().fetch_inc() + 1;
             if self.failed_exists_call == Some(call) {
                 Box::pin(async { Err(FixtureError::new("injected async existence observation failure")) })
             } else if self.unsupported_exists_call == Some(call) {

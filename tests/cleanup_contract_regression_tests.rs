@@ -6,12 +6,11 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
+use qubit_atomic::Atomic;
 pub use ::qubit_fs_testkit;
 mod common;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 
 use qubit_fs::FileSystem;
 use qubit_fs::path::Path;
@@ -30,7 +29,7 @@ use self::common::MemoryFixture;
 /// A small adapter used to observe teardown independently of facade cleanup.
 struct TeardownProbe {
     inner: MemoryFixture,
-    calls: Arc<AtomicUsize>,
+    calls: Arc<Atomic<usize>>,
     teardown: TeardownBehavior,
 }
 
@@ -59,14 +58,14 @@ fn test_borrowed_cleanup_failure_exposes_original_panic() {
 fn test_cleanup_accessor_panic_is_retained_and_teardown_runs() {
     let fixture = AccessorPanicProbe {
         inner: MemoryFixture::new(),
-        accesses: AtomicUsize::new(0),
-        teardown_calls: AtomicUsize::new(0),
+        accesses: Atomic::<usize>::new(0),
+        teardown_calls: Atomic::<usize>::new(0),
     };
     let mut suite = FileSystemContractSuite::new(&fixture);
     let run = suite.run_contract(FileSystemContract::ErrorContext);
 
     assert!(!run.requirements_satisfied());
-    assert_eq!(fixture.teardown_calls.load(Ordering::Relaxed), 1);
+    assert_eq!(fixture.teardown_calls.load_relaxed(), 1);
     let failure = run.cleanup().failures().first().expect("accessor panic retained");
     let payload = failure.take_panic_payload().expect("original payload available");
     assert_eq!(payload.downcast_ref::<&str>(), Some(&"cleanup accessor panic"));
@@ -77,8 +76,8 @@ fn test_cleanup_accessor_panic_is_retained_and_teardown_runs() {
 fn test_async_cleanup_accessor_panic_is_retained_and_teardown_runs() {
     let fixture = AsyncAccessorPanicProbe {
         inner: common::AsyncMemoryFixture::new(),
-        accesses: AtomicUsize::new(0),
-        teardown_calls: AtomicUsize::new(0),
+        accesses: Atomic::<usize>::new(0),
+        teardown_calls: Atomic::<usize>::new(0),
     };
     common::async_memory_file_system::run_controlled(async {
         let mut suite = qubit_fs_testkit::AsyncFileSystemContractSuite::new(&fixture);
@@ -90,18 +89,18 @@ fn test_async_cleanup_accessor_panic_is_retained_and_teardown_runs() {
         let payload = failure.take_panic_payload().expect("original payload available");
         assert_eq!(payload.downcast_ref::<&str>(), Some(&"async cleanup accessor panic"));
     });
-    assert_eq!(fixture.teardown_calls.load(Ordering::Relaxed), 1);
+    assert_eq!(fixture.teardown_calls.load_relaxed(), 1);
 }
 
 struct AccessorPanicProbe {
     inner: MemoryFixture,
-    accesses: AtomicUsize,
-    teardown_calls: AtomicUsize,
+    accesses: Atomic<usize>,
+    teardown_calls: Atomic<usize>,
 }
 
 impl FileSystemFixture for AccessorPanicProbe {
     fn file_system(&self) -> &FileSystem {
-        if self.accesses.fetch_add(1, Ordering::Relaxed) == 2 {
+        if self.accesses.relaxed().fetch_inc() == 2 {
             panic!("cleanup accessor panic");
         }
         self.inner.file_system()
@@ -112,7 +111,7 @@ impl FileSystemFixture for AccessorPanicProbe {
     }
 
     fn teardown(&self) -> FixtureResult<()> {
-        self.teardown_calls.fetch_add(1, Ordering::Relaxed);
+        self.teardown_calls.relaxed().fetch_inc();
         self.inner.teardown()
     }
 }
@@ -120,14 +119,14 @@ impl FileSystemFixture for AccessorPanicProbe {
 #[cfg(feature = "async")]
 struct AsyncAccessorPanicProbe {
     inner: common::AsyncMemoryFixture,
-    accesses: AtomicUsize,
-    teardown_calls: AtomicUsize,
+    accesses: Atomic<usize>,
+    teardown_calls: Atomic<usize>,
 }
 
 #[cfg(feature = "async")]
 impl qubit_fs_testkit::AsyncFileSystemFixture for AsyncAccessorPanicProbe {
     fn file_system(&self) -> &qubit_fs::AsyncFileSystem {
-        if self.accesses.fetch_add(1, Ordering::Relaxed) == 2 {
+        if self.accesses.relaxed().fetch_inc() == 2 {
             panic!("async cleanup accessor panic");
         }
         self.inner.file_system()
@@ -138,7 +137,7 @@ impl qubit_fs_testkit::AsyncFileSystemFixture for AsyncAccessorPanicProbe {
     }
 
     fn teardown(&self) -> qubit_fs_testkit::FixtureFuture<'_, ()> {
-        self.teardown_calls.fetch_add(1, Ordering::Relaxed);
+        self.teardown_calls.relaxed().fetch_inc();
         self.inner.teardown()
     }
 }
@@ -268,7 +267,7 @@ impl TeardownProbe {
     fn new(inner: MemoryFixture, result: Result<FixtureSupport<()>, FixtureError>) -> Self {
         Self {
             inner,
-            calls: Arc::new(AtomicUsize::new(0)),
+            calls: Arc::new(Atomic::<usize>::new(0)),
             teardown: if result.is_ok() {
                 TeardownBehavior::Succeeds
             } else {
@@ -280,7 +279,7 @@ impl TeardownProbe {
     fn panicking(inner: MemoryFixture) -> Self {
         Self {
             inner,
-            calls: Arc::new(AtomicUsize::new(0)),
+            calls: Arc::new(Atomic::<usize>::new(0)),
             teardown: TeardownBehavior::Panics,
         }
     }
@@ -300,7 +299,7 @@ impl FileSystemFixture for TeardownProbe {
     }
 
     fn teardown(&self) -> FixtureResult<()> {
-        self.calls.fetch_add(1, Ordering::Relaxed);
+        self.calls.relaxed().fetch_inc();
         match &self.teardown {
             TeardownBehavior::Succeeds => Ok(()),
             TeardownBehavior::Fails => Err(FixtureError::new("teardown failed")),
@@ -356,7 +355,7 @@ fn test_body_panic_is_preserved_when_teardown_also_fails() {
         .unwrap_or_default();
     assert!(message.contains("fixture.read_file"), "unexpected panic: {message}");
     assert_eq!(
-        fixture.calls.load(Ordering::Relaxed),
+        fixture.calls.load_relaxed(),
         1,
         "fixture teardown must run once"
     );
@@ -378,7 +377,7 @@ fn test_body_panic_is_preserved_when_teardown_panics() {
         .or_else(|| payload.downcast_ref::<&str>().map(|value| (*value).to_owned()))
         .unwrap_or_default();
     assert!(message.contains("fixture.read_file"), "unexpected panic: {message}");
-    assert_eq!(fixture.calls.load(Ordering::Relaxed), 1);
+    assert_eq!(fixture.calls.load_relaxed(), 1);
 }
 
 /// A body panic remains primary when cleanup also reports a failed delete.
@@ -411,7 +410,7 @@ fn test_missing_delete_does_not_skip_fixture_teardown() {
     let fixture = TeardownProbe::new(MemoryFixture::without_delete(), Ok(FixtureSupport::Supported(())));
     let mut suite = FileSystemContractSuite::new(&fixture);
     suite.run_contract(FileSystemContract::ErrorContext).assert_satisfied();
-    assert_eq!(fixture.calls.load(Ordering::Relaxed), 1);
+    assert_eq!(fixture.calls.load_relaxed(), 1);
 }
 
 /// Cleanup keeps failed resources in the ledger so a later finish can retry
