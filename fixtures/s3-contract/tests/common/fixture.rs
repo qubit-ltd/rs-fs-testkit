@@ -13,8 +13,7 @@ use std::error::Error;
 use std::fmt;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
+use qubit_atomic::Atomic;
 
 use futures_util::TryStreamExt;
 use object_store::Attribute;
@@ -58,7 +57,7 @@ pub struct Fixture {
     delete_attempts: Mutex<Vec<ObjectPath>>,
     deleting: Mutex<HashSet<ObjectPath>>,
     uncertain_deletes: Mutex<HashMap<ObjectPath, DeleteUncertainty>>,
-    hold_delete_response_once: AtomicBool,
+    hold_delete_response_once: Atomic<bool>,
     delete_response_started: tokio::sync::Notify,
     release_delete_response: tokio::sync::Notify,
 }
@@ -118,7 +117,7 @@ impl Fixture {
             delete_attempts: Mutex::new(Vec::new()),
             deleting: Mutex::new(HashSet::new()),
             uncertain_deletes: Mutex::new(HashMap::new()),
-            hold_delete_response_once: AtomicBool::new(false),
+            hold_delete_response_once: Atomic::<bool>::new(false),
             delete_response_started: tokio::sync::Notify::new(),
             release_delete_response: tokio::sync::Notify::new(),
         }
@@ -149,7 +148,7 @@ impl Fixture {
     /// Holds one completed SDK deletion before teardown settles its ledger.
     #[allow(dead_code, reason = "used by exact-key teardown regression binary")]
     pub fn hold_delete_response_once(&self) {
-        self.hold_delete_response_once.store(true, Ordering::SeqCst);
+        self.hold_delete_response_once.store_seq_cst(true);
     }
 
     /// Waits until the held SDK deletion response is ready to be settled.
@@ -521,7 +520,7 @@ impl AsyncFileSystemFixture for Fixture {
                     })
                 } else {
                     let result = self.store.delete(&key).await;
-                    if self.hold_delete_response_once.swap(false, Ordering::SeqCst) {
+                    if self.hold_delete_response_once.seq_cst().swap(false) {
                         self.delete_response_started.notify_one();
                         self.release_delete_response.notified().await;
                     }

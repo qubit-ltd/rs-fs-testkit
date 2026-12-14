@@ -7,8 +7,7 @@
 // =============================================================================
 
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicUsize;
+use qubit_atomic::Atomic;
 
 use super::create_ledger::CreateLedger;
 use super::gate::Gate;
@@ -19,13 +18,13 @@ pub(in crate::test_control) struct ControlState {
     /// Explicitly controlled adapter gate.
     pub(in crate::test_control) gate: Mutex<Gate>,
     /// Number of SDK PUT dispatches.
-    pub(in crate::test_control) puts: AtomicUsize,
+    pub(in crate::test_control) puts: Atomic<usize>,
     /// Bytes acknowledged since the most recent arm.
-    pub(in crate::test_control) accepted: AtomicUsize,
+    pub(in crate::test_control) accepted: Atomic<usize>,
     /// Number of abort futures polled.
-    pub(in crate::test_control) aborts: AtomicUsize,
+    pub(in crate::test_control) aborts: Atomic<usize>,
     /// Confirmed and unresolved create state sharing one transition boundary.
     pub(in crate::test_control) create_ledger: Mutex<CreateLedger>,
     /// Whether the next abort should fail.
-    pub(in crate::test_control) fail_abort: AtomicBool,
+    pub(in crate::test_control) fail_abort: Atomic<bool>,
 }

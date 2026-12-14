@@ -6,6 +6,7 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 use qubit_fs::Path;
+use qubit_atomic::Atomic;
 use qubit_fs::error::FsErrorKind;
 use qubit_fs_s3_contract::S3ContractConfig;
 use qubit_fs_s3_contract::map;
@@ -79,7 +80,7 @@ struct ControlledDeadlineFixture {
     inner: common::Fixture,
     teardown_pending: bool,
     teardown_panics: bool,
-    probe_acknowledgement_polls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    probe_acknowledgement_polls: std::sync::Arc<Atomic<usize>>,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -97,7 +98,7 @@ enum DeadlineOutcome {
 
 struct NeverAcknowledgeProbe {
     inner: Box<dyn qubit_fs_testkit::WriteCancellationProbe>,
-    acknowledgement_polls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    acknowledgement_polls: std::sync::Arc<Atomic<usize>>,
 }
 
 impl qubit_fs_testkit::WriteCancellationProbe for NeverAcknowledgeProbe {
@@ -106,8 +107,7 @@ impl qubit_fs_testkit::WriteCancellationProbe for NeverAcknowledgeProbe {
     }
 
     fn poll_reached(&self, cx: &mut std::task::Context<'_>) -> std::task::Poll<qubit_fs_testkit::FixtureResult<()>> {
-        self.acknowledgement_polls
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.acknowledgement_polls.seq_cst().fetch_inc();
         match self.inner.poll_reached(cx) {
             std::task::Poll::Ready(Ok(())) => std::task::Poll::Pending,
             result => result,
@@ -306,7 +306,7 @@ async fn test_real_suite_run_timeout_retains_evidence_and_cleanup_succeeds() {
     assert!(
         fixture
             .probe_acknowledgement_polls
-            .load(std::sync::atomic::Ordering::SeqCst)
+            .load_seq_cst()
             > 0,
         "the actual cancellation probe must be polled before the deadline"
     );
@@ -420,7 +420,7 @@ async fn test_real_suite_run_and_cleanup_timeouts_retain_incomplete_cleanup() {
     assert!(
         fixture
             .probe_acknowledgement_polls
-            .load(std::sync::atomic::Ordering::SeqCst)
+            .load_seq_cst()
             > 0,
         "the actual cancellation probe must be polled before the deadline"
     );

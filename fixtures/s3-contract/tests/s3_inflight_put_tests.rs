@@ -781,24 +781,23 @@ async fn test_http_put_without_ack_reports_deadline_and_reaps_server() {
 
 #[tokio::test(start_paused = true)]
 async fn test_http_scenario_deadline_reports_blocked_phase_and_reaps_both_tasks() {
-    use std::sync::atomic::AtomicBool;
-    use std::sync::atomic::Ordering;
+    use qubit_atomic::Atomic;
 
-    struct DropFlag(Arc<AtomicBool>);
+    struct DropFlag(Arc<Atomic<bool>>);
     impl Drop for DropFlag {
         fn drop(&mut self) {
-            self.0.store(true, Ordering::SeqCst);
+            self.0.store_seq_cst(true);
         }
     }
 
-    let server_stopped = Arc::new(AtomicBool::new(false));
+    let server_stopped = Arc::new(Atomic::<bool>::new(false));
     let server_drop_flag = DropFlag(Arc::clone(&server_stopped));
     let server = tokio::spawn(async move {
         let _drop_flag = server_drop_flag;
         std::future::pending::<()>().await;
     });
 
-    let scenario_stopped = Arc::new(AtomicBool::new(false));
+    let scenario_stopped = Arc::new(Atomic::<bool>::new(false));
     let scenario_drop_flag = DropFlag(Arc::clone(&scenario_stopped));
     let result = common::http_support::run_http_scenario_until(
         "blocked PUT handshake",
@@ -817,20 +816,20 @@ async fn test_http_scenario_deadline_reports_blocked_phase_and_reaps_both_tasks(
     assert!(error.contains("PUT handshake deadline reached"), "{error}");
     assert!(error.contains("scenario task reaped"), "{error}");
     assert!(error.contains("server task reaped"), "{error}");
-    assert!(scenario_stopped.load(Ordering::SeqCst));
-    assert!(server_stopped.load(Ordering::SeqCst));
+    assert!(scenario_stopped.load_seq_cst());
+    assert!(server_stopped.load_seq_cst());
 }
 
 #[tokio::test]
 async fn test_http_scenario_panic_preserves_cause_and_reaps_server() {
     use futures_util::FutureExt;
-    let stopped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stopped = Arc::new(qubit_atomic::Atomic::<bool>::new(false));
     let stopped_by_server = Arc::clone(&stopped);
     let server = tokio::spawn(async move {
-        struct OnDrop(Arc<std::sync::atomic::AtomicBool>);
+        struct OnDrop(Arc<qubit_atomic::Atomic<bool>>);
         impl Drop for OnDrop {
             fn drop(&mut self) {
-                self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+                self.0.store_seq_cst(true);
             }
         }
         let _drop = OnDrop(stopped_by_server);
@@ -854,7 +853,7 @@ async fn test_http_scenario_panic_preserves_cause_and_reaps_server() {
                 .is_some_and(|message| message.contains("scenario cause marker"))
     );
     assert!(
-        stopped.load(std::sync::atomic::Ordering::SeqCst),
+        stopped.load_seq_cst(),
         "server must be reaped before panic resumes"
     );
 }

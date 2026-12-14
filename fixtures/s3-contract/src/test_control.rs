@@ -8,10 +8,9 @@
 //! Deterministic fixture-only gates at the adapter/SDK boundary.
 
 use std::sync::Arc;
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
+use qubit_atomic::Atomic;
 
 use object_store::Attribute;
 use object_store::Attributes;
@@ -19,9 +18,21 @@ use object_store::Attributes;
 use crate::TestStage;
 use crate::test_control::internal::ControlState;
 
-static NEXT_CREATE_ID: AtomicU64 = AtomicU64::new(0);
+static NEXT_CREATE_ID: Atomic<u64> = Atomic::<u64>::const_new(0);
 
 mod internal;
+
+#[cfg(test)]
+mod atomic_overflow_probe {
+    use super::Atomic;
+
+    #[test]
+    fn create_identity_increment_rejects_overflow_without_mutation() {
+        let counter = Atomic::<u64>::new(u64::MAX);
+        assert_eq!(counter.seq_cst().try_fetch_inc(), Err(u64::MAX));
+        assert_eq!(counter.load_seq_cst(), u64::MAX);
+    }
+}
 
 /// Shared explicit test control; the default allows every stage immediately.
 ///
@@ -51,7 +62,7 @@ impl TestControl {
     /// The number of bytes acknowledged since the most recent call to `arm`.
     #[must_use]
     pub fn accepted_bytes(&self) -> u64 {
-        self.0.accepted.load(Ordering::SeqCst) as u64
+        self.0.accepted.load_seq_cst() as u64
     }
 
     /// Returns the number of actual SDK PUT dispatches by this adapter.
@@ -61,7 +72,7 @@ impl TestControl {
     /// The number of PUT futures dispatched by the adapter.
     #[must_use]
     pub fn put_calls(&self) -> usize {
-        self.0.puts.load(Ordering::SeqCst)
+        self.0.puts.load_seq_cst()
     }
 
     /// Returns the number of abort futures polled at least once.
@@ -71,7 +82,7 @@ impl TestControl {
     /// The number of abort futures polled by the adapter.
     #[must_use]
     pub fn abort_calls(&self) -> usize {
-        self.0.aborts.load(Ordering::SeqCst)
+        self.0.aborts.load_seq_cst()
     }
 
     /// Returns exact SDK keys confirmed by successful adapter PUT responses.
@@ -159,7 +170,7 @@ impl TestControl {
     pub fn arm(&self, stage: TestStage) {
         let mut gate = self.0.gate.lock().expect("test gate lock");
         assert!(gate.stage.is_none(), "release the previous test gate before rearming");
-        self.0.accepted.store(0, Ordering::SeqCst);
+        self.0.accepted.store_seq_cst(0);
         gate.stage = Some(stage);
         gate.reached = false;
     }
@@ -178,7 +189,7 @@ impl TestControl {
 
     /// Makes the next polled abort fail once, retaining its session.
     pub fn fail_next_abort(&self) {
-        self.0.fail_abort.store(true, Ordering::SeqCst);
+        self.0.fail_abort.store_seq_cst(true);
     }
 
     /// Records accepted bytes independently of facade counters.
@@ -187,7 +198,7 @@ impl TestControl {
     ///
     /// - `count`: Number of bytes accepted by the adapter.
     pub(crate) fn record_write(&self, count: usize) {
-        self.0.accepted.fetch_add(count, Ordering::SeqCst);
+        self.0.accepted.seq_cst().fetch_add(count);
     }
 
     /// Parks at the selected boundary, acknowledging arrival exactly once.
@@ -227,7 +238,7 @@ impl TestControl {
 
     /// Records dispatch immediately before the SDK PUT future is first polled.
     pub(crate) fn record_put(&self) {
-        self.0.puts.fetch_add(1, Ordering::SeqCst);
+        self.0.puts.seq_cst().fetch_inc();
     }
 
     /// Starts one independently tracked create request.
@@ -243,7 +254,8 @@ impl TestControl {
     /// pending for teardown to report.
     pub fn begin_create(&self, key: String) -> u64 {
         let request_id = NEXT_CREATE_ID
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |next| next.checked_add(1))
+            .seq_cst()
+            .try_fetch_inc()
             .expect("create request identity exhausted");
         self.0
             .create_ledger
@@ -424,8 +436,8 @@ impl TestControl {
     ///
     /// `true` when the configured abort failure was consumed.
     pub(crate) fn begin_abort(&self) -> bool {
-        self.0.aborts.fetch_add(1, Ordering::SeqCst);
-        self.0.fail_abort.swap(false, Ordering::SeqCst)
+        self.0.aborts.seq_cst().fetch_inc();
+        self.0.fail_abort.seq_cst().swap(false)
     }
 }
 

@@ -364,7 +364,7 @@ async fn test_cleanup_retry_does_not_reclaim_a_key_recreated_after_success() {
     let ledger = Arc::new(Mutex::new(HashSet::from([cleaned.clone(), retry.clone()])));
     put(store.as_ref(), &cleaned).await;
     put(store.as_ref(), &retry).await;
-    let retry_once = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let retry_once = Arc::new(qubit_atomic::Atomic::<bool>::new(true));
     let store_for_delete = Arc::clone(&store);
     let retry_for_delete = retry.clone();
     let retry_once_for_delete = Arc::clone(&retry_once);
@@ -376,7 +376,7 @@ async fn test_cleanup_retry_does_not_reclaim_a_key_recreated_after_success() {
             let retry = retry_for_delete.clone();
             let fail = Arc::clone(&retry_once_for_delete);
             async move {
-                if key == retry && fail.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                if key == retry && fail.seq_cst().swap(false) {
                     return Err(object_store::Error::Generic {
                         store: "test",
                         source: Box::new(io::Error::other("retry later")),
