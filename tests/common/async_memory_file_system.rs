@@ -171,7 +171,7 @@ impl Wake for WakeFlag {
 /// Drives a runtime-neutral future using its actual wake notifications.
 #[cfg(feature = "async")]
 pub(crate) fn run_controlled<T>(future: impl Future<Output = T>) -> T {
-    let mut future = Box::pin(future);
+    let mut future = std::pin::pin!(future);
     let flag = Arc::new(WakeFlag(Atomic::<usize>::new(1)));
     let waker = Waker::from(Arc::clone(&flag));
     let mut context = Context::from_waker(&waker);
