@@ -295,7 +295,8 @@ impl AsyncFileWriteSession for S3WriteSession {
                     .unwrap_or_default();
                 (None, attributes)
             };
-            // Once PUT can be polled, cancellation cannot prove non-publication.
+            // Once PUT can be polled, cancellation cannot prove
+            // non-publication.
             this.state = State::Indeterminate;
             this.control.record_put();
             let result = this

@@ -20,9 +20,6 @@ use std::io::Result as IoResult;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 #[cfg(feature = "async")]
 use std::task::Context;
 #[cfg(feature = "async")]
@@ -32,6 +29,7 @@ use std::task::Wake;
 #[cfg(feature = "async")]
 use std::task::Waker;
 
+use qubit_atomic::Atomic;
 use qubit_fs as qfs;
 #[cfg(feature = "async")]
 use qubit_fs::AsyncFileSystem;
@@ -157,32 +155,32 @@ use crate::qubit_fs_testkit::WriteCancellationProbe;
 type RecordedReadRequest = (Option<u64>, Option<u64>);
 
 #[cfg(feature = "async")]
-struct WakeFlag(AtomicUsize);
+struct WakeFlag(Atomic<usize>);
 
 #[cfg(feature = "async")]
 impl Wake for WakeFlag {
     fn wake(self: Arc<Self>) {
-        self.0.store(1, Ordering::Release);
+        self.0.store(1);
     }
 
     fn wake_by_ref(self: &Arc<Self>) {
-        self.0.store(1, Ordering::Release);
+        self.0.store(1);
     }
 }
 
 /// Drives a runtime-neutral future using its actual wake notifications.
 #[cfg(feature = "async")]
 pub(crate) fn run_controlled<T>(future: impl Future<Output = T>) -> T {
-    let mut future = Box::pin(future);
-    let flag = Arc::new(WakeFlag(AtomicUsize::new(1)));
+    let mut future = std::pin::pin!(future);
+    let flag = Arc::new(WakeFlag(Atomic::<usize>::new(1)));
     let waker = Waker::from(Arc::clone(&flag));
     let mut context = Context::from_waker(&waker);
     for _ in 0..1024 {
-        flag.0.store(0, Ordering::Release);
+        flag.0.store(0);
         match future.as_mut().poll(&mut context) {
             Poll::Ready(value) => return value,
             Poll::Pending => assert!(
-                flag.0.load(Ordering::Acquire) != 0,
+                flag.0.load() != 0,
                 "controlled future returned Pending without scheduling a wake"
             ),
         }
@@ -199,38 +197,38 @@ pub struct AsyncMemoryFixture {
     stage: Arc<Mutex<AsyncCopyCancellationStage>>,
     copy_gate: Arc<Mutex<CopyGate>>,
     write_gate: Arc<Mutex<WriteGate>>,
-    writer_abort_release: Arc<AtomicBool>,
-    writer_abort_calls: Arc<AtomicUsize>,
+    writer_abort_release: Arc<Atomic<bool>>,
+    writer_abort_calls: Arc<Atomic<usize>>,
     entries: Arc<Mutex<HashMap<String, Entry>>>,
     versions: Arc<Mutex<HashMap<String, u64>>>,
     supports_cancellation_cases: bool,
     supports_write_cancellation: bool,
     unavailable_copy_stage: Option<AsyncCopyCancellationStage>,
     unavailable_write_stage: Option<AsyncWriteCancellationStage>,
-    path_calls: Arc<AtomicUsize>,
-    teardown_calls: AtomicUsize,
+    path_calls: Arc<Atomic<usize>>,
+    teardown_calls: Atomic<usize>,
     limits: FileSystemLimits,
     unavailable_case: Option<UnavailableScenario>,
     invalid_probe_path: Option<&'static str>,
     path_error_call: Option<usize>,
-    seed_file_calls: Arc<AtomicUsize>,
-    seed_directory_calls: Arc<AtomicUsize>,
+    seed_file_calls: Arc<Atomic<usize>>,
+    seed_directory_calls: Arc<Atomic<usize>>,
     unavailable_file_seed_call: Option<usize>,
     unavailable_directory_seed_call: Option<usize>,
     file_seed_error_call: Option<usize>,
     directory_seed_error_call: Option<usize>,
-    exists_calls: Arc<AtomicUsize>,
+    exists_calls: Arc<Atomic<usize>>,
     exists_error_call: Option<usize>,
     fixture_hook_errors: Arc<Mutex<FixtureHookErrorPlan>>,
-    temp_creation_calls: Arc<AtomicUsize>,
-    temp_creation_error_call: Arc<AtomicUsize>,
-    temp_cleanup_calls: Arc<AtomicUsize>,
-    temp_cleanup_error_call: Arc<AtomicUsize>,
-    cleanup_stat_panics: Arc<AtomicBool>,
+    temp_creation_calls: Arc<Atomic<usize>>,
+    temp_creation_error_call: Arc<Atomic<usize>>,
+    temp_cleanup_calls: Arc<Atomic<usize>>,
+    temp_cleanup_error_call: Arc<Atomic<usize>>,
+    cleanup_stat_panics: Arc<Atomic<bool>>,
     read_requests: Arc<Mutex<Vec<RecordedReadRequest>>>,
-    reader_calls: Arc<AtomicUsize>,
-    read_error_call: Arc<AtomicUsize>,
-    rename_calls: Arc<AtomicUsize>,
+    reader_calls: Arc<Atomic<usize>>,
+    read_error_call: Arc<Atomic<usize>>,
+    rename_calls: Arc<Atomic<usize>>,
 }
 
 /// Shared stage gate used by the asynchronous cancellation self-test.
@@ -1052,14 +1050,14 @@ impl AsyncMemoryFixture {
     /// Creates a fixture that fails one indexed temporary-resource creation.
     pub fn with_temp_creation_error_call(call: usize) -> Self {
         let fixture = Self::with_all_capabilities();
-        fixture.temp_creation_error_call.store(call, Ordering::Release);
+        fixture.temp_creation_error_call.store(call);
         fixture
     }
 
     /// Creates a fixture that fails one indexed temporary-resource cleanup.
     pub fn with_temp_cleanup_error_call(call: usize) -> Self {
         let fixture = Self::with_all_capabilities();
-        fixture.temp_cleanup_error_call.store(call, Ordering::Release);
+        fixture.temp_cleanup_error_call.store(call);
         fixture
     }
 
@@ -1123,7 +1121,7 @@ impl AsyncMemoryFixture {
     /// Creates a bounded fixture that fails one indexed reader-open request.
     pub fn with_reader_error_call_and_limits(call: usize, limits: FileSystemLimits) -> Self {
         let fixture = Self::with_fault_and_limits(AsyncMemoryFault::None, limits);
-        fixture.read_error_call.store(call, Ordering::Release);
+        fixture.read_error_call.store(call);
         fixture
     }
 
@@ -1181,20 +1179,20 @@ impl AsyncMemoryFixture {
         let stage = Arc::new(Mutex::new(AsyncCopyCancellationStage::NativeAttempt));
         let copy_gate = Arc::new(Mutex::new(CopyGate::new()));
         let write_gate = Arc::new(Mutex::new(WriteGate::new()));
-        let writer_abort_release = Arc::new(AtomicBool::new(true));
-        let writer_abort_calls = Arc::new(AtomicUsize::new(0));
+        let writer_abort_release = Arc::new(Atomic::<bool>::new(true));
+        let writer_abort_calls = Arc::new(Atomic::<usize>::new(0));
         let entries = Arc::new(Mutex::new(HashMap::new()));
         let versions = Arc::new(Mutex::new(HashMap::new()));
-        let path_calls = Arc::new(AtomicUsize::new(0));
-        let temp_creation_calls = Arc::new(AtomicUsize::new(0));
-        let temp_creation_error_call = Arc::new(AtomicUsize::new(usize::MAX));
-        let temp_cleanup_calls = Arc::new(AtomicUsize::new(0));
-        let temp_cleanup_error_call = Arc::new(AtomicUsize::new(usize::MAX));
-        let cleanup_stat_panics = Arc::new(AtomicBool::new(false));
+        let path_calls = Arc::new(Atomic::<usize>::new(0));
+        let temp_creation_calls = Arc::new(Atomic::<usize>::new(0));
+        let temp_creation_error_call = Arc::new(Atomic::<usize>::new(usize::MAX));
+        let temp_cleanup_calls = Arc::new(Atomic::<usize>::new(0));
+        let temp_cleanup_error_call = Arc::new(Atomic::<usize>::new(usize::MAX));
+        let cleanup_stat_panics = Arc::new(Atomic::<bool>::new(false));
         let read_requests = Arc::new(Mutex::new(Vec::new()));
-        let reader_calls = Arc::new(AtomicUsize::new(0));
-        let read_error_call = Arc::new(AtomicUsize::new(usize::MAX));
-        let rename_calls = Arc::new(AtomicUsize::new(0));
+        let reader_calls = Arc::new(Atomic::<usize>::new(0));
+        let read_error_call = Arc::new(Atomic::<usize>::new(usize::MAX));
+        let rename_calls = Arc::new(Atomic::<usize>::new(0));
         let file_system = AsyncFileSystem::from_spi(AsyncMemorySpi {
             stage: Arc::clone(&stage),
             copy_gate: Arc::clone(&copy_gate),
@@ -1222,7 +1220,7 @@ impl AsyncMemoryFixture {
             reader_calls: Arc::clone(&reader_calls),
             read_error_call: Arc::clone(&read_error_call),
             rename_calls: Arc::clone(&rename_calls),
-            stat_calls: AtomicUsize::new(0),
+            stat_calls: Atomic::<usize>::new(0),
         })
         .expect("async memory SPI properties must be valid");
         Self {
@@ -1240,18 +1238,18 @@ impl AsyncMemoryFixture {
             unavailable_copy_stage: None,
             unavailable_write_stage: None,
             path_calls,
-            teardown_calls: AtomicUsize::new(0),
+            teardown_calls: Atomic::<usize>::new(0),
             limits,
             unavailable_case,
             invalid_probe_path: None,
             path_error_call: None,
-            seed_file_calls: Arc::new(AtomicUsize::new(0)),
-            seed_directory_calls: Arc::new(AtomicUsize::new(0)),
+            seed_file_calls: Arc::new(Atomic::<usize>::new(0)),
+            seed_directory_calls: Arc::new(Atomic::<usize>::new(0)),
             unavailable_file_seed_call: None,
             unavailable_directory_seed_call: None,
             file_seed_error_call: None,
             directory_seed_error_call: None,
-            exists_calls: Arc::new(AtomicUsize::new(0)),
+            exists_calls: Arc::new(Atomic::<usize>::new(0)),
             exists_error_call: None,
             fixture_hook_errors: Arc::new(Mutex::new(FixtureHookErrorPlan::default())),
             temp_creation_calls,
@@ -1299,19 +1297,19 @@ impl AsyncMemoryFixture {
 
     /// Suspends provider writer aborts until `release_writer_abort` is called.
     pub fn suspend_writer_abort(&self) {
-        self.writer_abort_calls.store(0, Ordering::Release);
-        self.writer_abort_release.store(false, Ordering::Release);
+        self.writer_abort_calls.store(0);
+        self.writer_abort_release.store(false);
     }
 
     /// Releases suspended provider writer aborts.
     pub fn release_writer_abort(&self) {
-        self.writer_abort_release.store(true, Ordering::Release);
+        self.writer_abort_release.store(true);
     }
 
     /// Returns the number of provider writer abort attempts.
     #[must_use]
     pub fn writer_abort_calls(&self) -> usize {
-        self.writer_abort_calls.load(Ordering::Acquire)
+        self.writer_abort_calls.load()
     }
 
     /// Counts polls of the write cancellation acknowledgement probe.
@@ -1366,7 +1364,7 @@ impl AsyncMemoryFixture {
     #[must_use]
     #[inline]
     pub fn teardown_call_count(&self) -> usize {
-        self.teardown_calls.load(Ordering::Relaxed)
+        self.teardown_calls.load_relaxed()
     }
 
     /// Returns provider reader requests as offset/length pairs for contract
@@ -1382,28 +1380,28 @@ impl AsyncMemoryFixture {
     #[must_use]
     #[inline]
     pub fn rename_spi_call_count(&self) -> usize {
-        self.rename_calls.load(Ordering::Relaxed)
+        self.rename_calls.load_relaxed()
     }
 
     /// Returns how many contract paths the suite requested from this fixture.
     #[must_use]
     #[inline]
     pub fn path_call_count(&self) -> usize {
-        self.path_calls.load(Ordering::Relaxed)
+        self.path_calls.load_relaxed()
     }
 
     /// Returns how many file-seed operations contract checks requested.
     #[must_use]
     #[inline]
     pub fn seed_file_call_count(&self) -> usize {
-        self.seed_file_calls.load(Ordering::Relaxed)
+        self.seed_file_calls.load_relaxed()
     }
 
     /// Returns how many directory-seed operations contract checks requested.
     #[must_use]
     #[inline]
     pub fn seed_directory_call_count(&self) -> usize {
-        self.seed_directory_calls.load(Ordering::Relaxed)
+        self.seed_directory_calls.load_relaxed()
     }
 
     /// Returns how many independent existence observations contract checks
@@ -1411,7 +1409,7 @@ impl AsyncMemoryFixture {
     #[must_use]
     #[inline]
     pub fn exists_call_count(&self) -> usize {
-        self.exists_calls.load(Ordering::Relaxed)
+        self.exists_calls.load_relaxed()
     }
 
     /// Returns how many temporary-resource creation requests the fixture
@@ -1419,7 +1417,7 @@ impl AsyncMemoryFixture {
     #[must_use]
     #[inline]
     pub fn temp_creation_call_count(&self) -> usize {
-        self.temp_creation_calls.load(Ordering::Relaxed)
+        self.temp_creation_calls.load_relaxed()
     }
 
     /// Returns how many times contract checks invoked the selected fixture
@@ -1441,7 +1439,7 @@ impl AsyncMemoryFixture {
 
     /// Toggles a stat panic that can be activated after a contract body.
     pub fn set_cleanup_stat_panics(&self, panics: bool) {
-        self.cleanup_stat_panics.store(panics, Ordering::Release);
+        self.cleanup_stat_panics.store(panics);
     }
 
     fn fixture_hook_fails(&self, hook: FixtureHook) -> bool {
@@ -1521,7 +1519,7 @@ impl AsyncFileSystemFixture for AsyncMemoryFixture {
     }
 
     fn path(&self, relative: &str) -> FixtureResult<Path> {
-        let call = self.path_calls.fetch_add(1, Ordering::Relaxed) + 1;
+        let call = self.path_calls.relaxed().fetch_inc() + 1;
         if self.path_error_call == Some(call) {
             return Err(FixtureError::new("injected fixture path failure"));
         }
@@ -1789,7 +1787,7 @@ impl AsyncFileSystemFixture for AsyncMemoryFixture {
 
     fn seed_file<'a>(&'a self, relative: &'a str, bytes: &'a [u8]) -> FixtureFuture<'a, FixtureSupport<Path>> {
         Box::pin(async move {
-            let call = self.seed_file_calls.fetch_add(1, Ordering::Relaxed) + 1;
+            let call = self.seed_file_calls.relaxed().fetch_inc() + 1;
             if self.file_seed_error_call == Some(call) {
                 return Err(FixtureError::new("injected file seed failure"));
             }
@@ -1832,7 +1830,7 @@ impl AsyncFileSystemFixture for AsyncMemoryFixture {
 
     fn exists_out_of_band<'a>(&'a self, path: &'a Path) -> FixtureFuture<'a, FixtureSupport<bool>> {
         Box::pin(async move {
-            let call = self.exists_calls.fetch_add(1, Ordering::Relaxed) + 1;
+            let call = self.exists_calls.relaxed().fetch_inc() + 1;
             if self.exists_error_call == Some(call) {
                 return Err(FixtureError::new("injected existence observation failure"));
             }
@@ -1930,7 +1928,7 @@ impl AsyncFileSystemFixture for AsyncMemoryFixture {
 
     fn teardown(&self) -> FixtureFuture<'_, ()> {
         Box::pin(async move {
-            self.teardown_calls.fetch_add(1, Ordering::Relaxed);
+            self.teardown_calls.relaxed().fetch_inc();
             self.entries
                 .lock()
                 .expect("async memory state lock must succeed")
@@ -1941,7 +1939,7 @@ impl AsyncFileSystemFixture for AsyncMemoryFixture {
 
     fn seed_empty_directory<'a>(&'a self, relative: &'a str) -> FixtureFuture<'a, FixtureSupport<Path>> {
         Box::pin(async move {
-            let call = self.seed_directory_calls.fetch_add(1, Ordering::Relaxed) + 1;
+            let call = self.seed_directory_calls.relaxed().fetch_inc() + 1;
             if self.directory_seed_error_call == Some(call) {
                 return Err(FixtureError::new("injected directory seed failure"));
             }
@@ -2125,8 +2123,8 @@ struct AsyncMemorySpi {
     stage: Arc<Mutex<AsyncCopyCancellationStage>>,
     copy_gate: Arc<Mutex<CopyGate>>,
     write_gate: Arc<Mutex<WriteGate>>,
-    writer_abort_release: Arc<AtomicBool>,
-    writer_abort_calls: Arc<AtomicUsize>,
+    writer_abort_release: Arc<Atomic<bool>>,
+    writer_abort_calls: Arc<Atomic<usize>>,
     entries: Arc<Mutex<HashMap<String, Entry>>>,
     versions: Arc<Mutex<HashMap<String, u64>>>,
     fault: AsyncMemoryFault,
@@ -2139,16 +2137,16 @@ struct AsyncMemorySpi {
     provider_id: &'static str,
     limits: FileSystemLimits,
     read_only: bool,
-    temp_creation_calls: Arc<AtomicUsize>,
-    temp_creation_error_call: Arc<AtomicUsize>,
-    temp_cleanup_calls: Arc<AtomicUsize>,
-    temp_cleanup_error_call: Arc<AtomicUsize>,
-    cleanup_stat_panics: Arc<AtomicBool>,
+    temp_creation_calls: Arc<Atomic<usize>>,
+    temp_creation_error_call: Arc<Atomic<usize>>,
+    temp_cleanup_calls: Arc<Atomic<usize>>,
+    temp_cleanup_error_call: Arc<Atomic<usize>>,
+    cleanup_stat_panics: Arc<Atomic<bool>>,
     read_requests: Arc<Mutex<Vec<RecordedReadRequest>>>,
-    reader_calls: Arc<AtomicUsize>,
-    read_error_call: Arc<AtomicUsize>,
-    rename_calls: Arc<AtomicUsize>,
-    stat_calls: AtomicUsize,
+    reader_calls: Arc<Atomic<usize>>,
+    read_error_call: Arc<Atomic<usize>>,
+    rename_calls: Arc<Atomic<usize>>,
+    stat_calls: Atomic<usize>,
 }
 
 #[cfg(feature = "async")]
@@ -2268,10 +2266,10 @@ impl AsyncFileSystemSpi for AsyncMemorySpi {
             .get(path.as_str())
             .cloned();
         let fault = self.fault;
-        let stat_call = self.stat_calls.fetch_add(1, Ordering::Relaxed) + 1;
+        let stat_call = self.stat_calls.relaxed().fetch_inc() + 1;
         let cleanup_stat_panics = Arc::clone(&self.cleanup_stat_panics);
         Box::pin(async move {
-            if cleanup_stat_panics.load(Ordering::Acquire) {
+            if cleanup_stat_panics.load() {
                 panic!("async cleanup stat panic");
             }
             if fault == AsyncMemoryFault::CleanupStatError {
@@ -2385,7 +2383,7 @@ impl AsyncFileSystemSpi for AsyncMemorySpi {
     }
 
     fn open_reader<'a>(&'a self, request: OpenReaderRequest<'a>) -> SpiFuture<'a, FsResult<OpenedAsyncReader>> {
-        let reader_call = self.reader_calls.fetch_add(1, Ordering::Relaxed) + 1;
+        let reader_call = self.reader_calls.relaxed().fetch_inc() + 1;
         self.read_requests
             .lock()
             .expect("async read request lock must succeed")
@@ -2393,7 +2391,7 @@ impl AsyncFileSystemSpi for AsyncMemorySpi {
                 request.options().options().offset(),
                 request.options().options().length(),
             ));
-        if reader_call == self.read_error_call.load(Ordering::Acquire) {
+        if reader_call == self.read_error_call.load() {
             return Box::pin(async {
                 Err(FsError::new(
                     FsErrorKind::PermissionDenied,
@@ -2892,7 +2890,7 @@ impl AsyncFileSystemSpi for AsyncMemorySpi {
     }
 
     fn rename<'a>(&'a self, request: RenameRequest<'a>) -> SpiFuture<'a, Result<RenameOutcome, SpiRenameFailure>> {
-        self.rename_calls.fetch_add(1, Ordering::Relaxed);
+        self.rename_calls.relaxed().fetch_inc();
         let source = request.source().clone();
         let target = request.target().clone();
         let entries = Arc::clone(&self.entries);
@@ -2953,8 +2951,8 @@ impl AsyncFileSystemSpi for AsyncMemorySpi {
         let fault = self.fault;
         let options = request.options().clone();
         Box::pin(async move {
-            let call = calls.fetch_add(1, Ordering::Relaxed) + 1;
-            if fault == AsyncMemoryFault::TempCreationFails || call == error_call.load(Ordering::Acquire) {
+            let call = calls.relaxed().fetch_inc() + 1;
+            if fault == AsyncMemoryFault::TempCreationFails || call == error_call.load() {
                 return Err(FsError::new(
                     FsErrorKind::PermissionDenied,
                     FsOperation::CreateTemp,
@@ -2992,8 +2990,8 @@ impl AsyncFileSystemSpi for AsyncMemorySpi {
         let fault = self.fault;
         let options = request.options().clone();
         Box::pin(async move {
-            let call = calls.fetch_add(1, Ordering::Relaxed) + 1;
-            if fault == AsyncMemoryFault::TempCreationFails || call == error_call.load(Ordering::Acquire) {
+            let call = calls.relaxed().fetch_inc() + 1;
+            if fault == AsyncMemoryFault::TempCreationFails || call == error_call.load() {
                 return Err(FsError::new(
                     FsErrorKind::PermissionDenied,
                     FsOperation::CreateTemp,
@@ -3068,8 +3066,8 @@ struct AsyncMemoryWriter {
     stage: AsyncCopyCancellationStage,
     copy_gate: Arc<Mutex<CopyGate>>,
     write_gate: Arc<Mutex<WriteGate>>,
-    writer_abort_release: Arc<AtomicBool>,
-    writer_abort_calls: Arc<AtomicUsize>,
+    writer_abort_release: Arc<Atomic<bool>>,
+    writer_abort_calls: Arc<Atomic<usize>>,
     state: Arc<Mutex<HashMap<String, Entry>>>,
     versions: Arc<Mutex<HashMap<String, u64>>>,
     path: Path,
@@ -3280,8 +3278,8 @@ impl AsyncFileWriteSession for AsyncMemoryWriter {
     fn abort_async<'a>(self: Pin<&'a mut Self>) -> SpiFuture<'a, FsResult<WriteAbortOutcome>> {
         let this = self.get_mut();
         Box::pin(async move {
-            this.writer_abort_calls.fetch_add(1, Ordering::AcqRel);
-            if !this.writer_abort_release.load(Ordering::Acquire) {
+            this.writer_abort_calls.fetch_inc();
+            if !this.writer_abort_release.load() {
                 future::poll_fn(|_| Poll::<()>::Pending).await;
             }
             if this.path.as_str().contains("copy-conflict-target")
@@ -3436,8 +3434,8 @@ struct AsyncTempSession {
     entries: Arc<Mutex<HashMap<String, Entry>>>,
     path: Path,
     fault: AsyncMemoryFault,
-    cleanup_calls: Arc<AtomicUsize>,
-    cleanup_error_call: Arc<AtomicUsize>,
+    cleanup_calls: Arc<Atomic<usize>>,
+    cleanup_error_call: Arc<Atomic<usize>>,
 }
 
 #[cfg(feature = "async")]
@@ -3500,8 +3498,8 @@ impl AsyncTempResourceSpi for AsyncTempSession {
         let calls = Arc::clone(&this.cleanup_calls);
         let error_call = Arc::clone(&this.cleanup_error_call);
         Box::pin(async move {
-            let call = calls.fetch_add(1, Ordering::Relaxed) + 1;
-            if call == error_call.load(Ordering::Acquire) {
+            let call = calls.relaxed().fetch_inc() + 1;
+            if call == error_call.load() {
                 return Err(FsError::new(
                     FsErrorKind::PermissionDenied,
                     FsOperation::CleanupTemp,

@@ -92,8 +92,9 @@ impl S3Reader {
         let offset = options.offset().unwrap_or(0);
         let empty = options.length() == Some(0);
         if empty {
-            // HEAD verifies existence, access, and preconditions without issuing
-            // an invalid zero-byte Range request or downloading object contents.
+            // HEAD verifies existence, access, and preconditions without
+            // issuing an invalid zero-byte Range request or downloading object
+            // contents.
             get.head = true;
         } else if let Some(length) = options.length() {
             let end = offset.checked_add(length).expect("validated range sum");

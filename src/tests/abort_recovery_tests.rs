@@ -11,12 +11,11 @@
 use std::error::Error;
 use std::future::Future;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
 use std::task::Waker;
 
+use qubit_atomic::Atomic;
 use qubit_fs::AsyncFileSystem;
 use qubit_fs::path::Path;
 use qubit_fs::write::AsyncFileWriter;
@@ -65,7 +64,7 @@ fn poll_once<F: Future>(future: std::pin::Pin<&mut F>) -> Poll<F::Output> {
 
 #[test]
 fn test_abort_future_drop_retains_writer_for_explicit_retry() {
-    let release_abort = Arc::new(AtomicBool::new(false));
+    let release_abort = Arc::new(Atomic::<bool>::new(false));
     let (file_system, _) = async_recording_file_system(AsyncRecordingConfig {
         pending_stage: Some(AsyncCopyStage::WriterAbort),
         writer_abort_release: Some(Arc::clone(&release_abort)),
@@ -92,7 +91,7 @@ fn test_abort_future_drop_retains_writer_for_explicit_retry() {
         .downcast::<ContractWriterFailure<AsyncFileWriter>>()
         .unwrap_or_else(|_| panic!("expected retained async file writer"));
 
-    release_abort.store(true, Ordering::Relaxed);
+    release_abort.store_relaxed(true);
     let mut retry = Box::pin(retained.writer_mut().abort_async());
     assert!(matches!(
         poll_once(retry.as_mut()),
