@@ -9,7 +9,6 @@
 
 mod common;
 
-use qubit_atomic::Atomic;
 #[cfg(feature = "async")]
 use std::future::Future;
 #[cfg(feature = "async")]
@@ -25,6 +24,7 @@ use std::task::Waker;
 
 pub use ::qubit_fs_testkit;
 use common::MemoryFixture;
+use qubit_atomic::Atomic;
 #[cfg(feature = "async")]
 use qubit_fs::AsyncFileSystem;
 use qubit_fs::FileSystem;

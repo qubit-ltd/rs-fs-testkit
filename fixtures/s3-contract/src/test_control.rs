@@ -10,10 +10,10 @@
 use std::sync::Arc;
 use std::task::Context;
 use std::task::Poll;
-use qubit_atomic::Atomic;
 
 use object_store::Attribute;
 use object_store::Attributes;
+use qubit_atomic::Atomic;
 
 use crate::TestStage;
 use crate::test_control::internal::ControlState;
@@ -27,7 +27,7 @@ mod atomic_overflow_probe {
     use super::Atomic;
 
     #[test]
-    fn create_identity_increment_rejects_overflow_without_mutation() {
+    fn test_create_identity_increment_rejects_overflow_without_mutation() {
         let counter = Atomic::<u64>::new(u64::MAX);
         assert_eq!(counter.seq_cst().try_fetch_inc(), Err(u64::MAX));
         assert_eq!(counter.load_seq_cst(), u64::MAX);

@@ -7,13 +7,13 @@
 // =============================================================================
 #![cfg(feature = "async")]
 
-use qubit_atomic::Atomic;
 use std::future::Future;
 use std::task::Context;
 use std::task::Poll;
 use std::task::Waker;
 
 pub use ::qubit_fs_testkit;
+use qubit_atomic::Atomic;
 use qubit_fs::AsyncFileSystem;
 use qubit_fs::copy::CopyMethod;
 use qubit_fs::copy::CopyOptions;

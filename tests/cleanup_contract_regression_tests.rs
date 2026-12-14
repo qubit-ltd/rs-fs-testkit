@@ -6,8 +6,8 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
-use qubit_atomic::Atomic;
 pub use ::qubit_fs_testkit;
+use qubit_atomic::Atomic;
 mod common;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -354,11 +354,7 @@ fn test_body_panic_is_preserved_when_teardown_also_fails() {
         .or_else(|| payload.downcast_ref::<&str>().map(|value| (*value).to_owned()))
         .unwrap_or_default();
     assert!(message.contains("fixture.read_file"), "unexpected panic: {message}");
-    assert_eq!(
-        fixture.calls.load_relaxed(),
-        1,
-        "fixture teardown must run once"
-    );
+    assert_eq!(fixture.calls.load_relaxed(), 1, "fixture teardown must run once");
 }
 
 /// The body panic payload remains primary when teardown itself panics.

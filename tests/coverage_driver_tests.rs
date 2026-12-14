@@ -7,12 +7,12 @@
 // =============================================================================
 // Exercises contract-suite behavior through the public test-kit API.
 
-#[cfg(feature = "async")]
-use qubit_atomic::Atomic;
 use std::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
 
 pub use ::qubit_fs_testkit;
+#[cfg(feature = "async")]
+use qubit_atomic::Atomic;
 use qubit_fs::FileSystem;
 use qubit_fs::copy::CopyMethod;
 use qubit_fs::metadata::FileSystemCapability;

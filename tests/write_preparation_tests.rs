@@ -7,11 +7,10 @@
 // =============================================================================
 //! A capability claim cannot be satisfied by skipping its positive scenario.
 
-use qubit_atomic::Atomic;
 pub use ::qubit_fs_testkit;
+use qubit_atomic::Atomic;
 
 mod common;
-
 
 use qubit_fs as qfs;
 use qubit_fs::FileSystem;

@@ -10,7 +10,6 @@
 
 mod common;
 
-use qubit_atomic::Atomic;
 use std::future::Future;
 use std::future::poll_fn;
 use std::panic::AssertUnwindSafe;
@@ -21,6 +20,7 @@ use std::task::Poll;
 use std::task::Waker;
 
 pub use ::qubit_fs_testkit;
+use qubit_atomic::Atomic;
 use qubit_fs::AsyncFileSystem;
 use qubit_fs::FileSystem;
 use qubit_fs::path::Path;

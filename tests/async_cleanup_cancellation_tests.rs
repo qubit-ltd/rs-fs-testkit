@@ -9,7 +9,6 @@
 
 #![cfg(feature = "async")]
 
-use qubit_atomic::Atomic;
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::future::poll_fn;
@@ -19,6 +18,7 @@ use std::task::Context;
 use std::task::Poll;
 use std::task::Waker;
 
+use qubit_atomic::Atomic;
 use qubit_fs::AsyncFileSystem;
 use qubit_fs::FsResult;
 use qubit_fs::directory::DeleteOutcome;

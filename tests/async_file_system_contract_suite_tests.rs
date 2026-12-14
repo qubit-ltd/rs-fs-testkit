@@ -7,10 +7,10 @@
 // =============================================================================
 #![cfg(feature = "async")]
 
-use qubit_atomic::Atomic;
 use std::sync::Arc;
 
 pub use ::qubit_fs_testkit;
+use qubit_atomic::Atomic;
 
 mod common;
 

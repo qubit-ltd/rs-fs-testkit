@@ -8,10 +8,10 @@
 
 #![cfg(feature = "async")]
 
-use qubit_atomic::Atomic;
 use std::sync::Mutex;
 
 pub use ::qubit_fs_testkit;
+use qubit_atomic::Atomic;
 mod common;
 use qubit_fs::metadata::AtomicityRequirement;
 use qubit_fs::path::Path;
@@ -879,10 +879,7 @@ fn test_async_atomic_rejection_does_not_claim_preexisting_targets() {
                 run.failures()
             );
             assert!(run.cleanup().completed(), "{target_suffix}");
-            assert!(
-                fixture.target_existed_at_teardown.load_relaxed(),
-                "{target_suffix}"
-            );
+            assert!(fixture.target_existed_at_teardown.load_relaxed(), "{target_suffix}");
         }
     });
 }

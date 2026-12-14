@@ -13,7 +13,6 @@ use std::error::Error;
 use std::fmt;
 use std::sync::Arc;
 use std::sync::Mutex;
-use qubit_atomic::Atomic;
 
 use futures_util::TryStreamExt;
 use object_store::Attribute;
@@ -21,6 +20,7 @@ use object_store::GetOptions;
 use object_store::ObjectStore;
 use object_store::ObjectStoreExt;
 use object_store::path::Path as ObjectPath;
+use qubit_atomic::Atomic;
 use qubit_fs::AsyncFileSystem;
 use qubit_fs::Path;
 use qubit_fs::metadata::ResourceVersion;

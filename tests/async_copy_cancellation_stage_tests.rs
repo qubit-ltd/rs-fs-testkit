@@ -7,10 +7,10 @@
 // =============================================================================
 #![cfg(feature = "async")]
 
-use qubit_atomic::Atomic;
 use std::sync::Mutex;
 
 pub use ::qubit_fs_testkit;
+use qubit_atomic::Atomic;
 use qubit_fs::path::Path;
 use qubit_fs_testkit::AsyncCopyCancellationStage;
 use qubit_fs_testkit::AsyncFileSystemContractSuite;

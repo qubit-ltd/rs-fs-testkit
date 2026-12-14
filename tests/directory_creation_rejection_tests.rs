@@ -9,9 +9,8 @@
 
 mod common;
 
-
-use qubit_atomic::Atomic;
 pub use ::qubit_fs_testkit;
+use qubit_atomic::Atomic;
 use qubit_fs::FileSystem;
 use qubit_fs::error::FsError;
 use qubit_fs::error::FsErrorKind;
@@ -291,7 +290,6 @@ fn test_sync_directory_rejection_requires_independent_observation() {
 #[cfg(feature = "async")]
 mod asynchronous {
     use qubit_atomic::Atomic;
-
     use qubit_fs::AsyncFileSystem;
     use qubit_fs::error::FsError;
     use qubit_fs::error::FsErrorKind;

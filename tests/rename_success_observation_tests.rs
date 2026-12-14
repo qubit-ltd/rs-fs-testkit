@@ -7,10 +7,9 @@
 // =============================================================================
 //! Independent observations for successful and conflicting rename checks.
 
-use qubit_atomic::Atomic;
 pub use ::qubit_fs_testkit;
+use qubit_atomic::Atomic;
 mod common;
-
 
 use common::MemoryFixture;
 use qubit_fs::FileSystem;

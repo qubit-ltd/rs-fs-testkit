@@ -6,7 +6,6 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
-use qubit_atomic::Atomic;
 pub use ::qubit_fs_testkit;
 
 mod common;
@@ -448,7 +447,6 @@ fn test_async_write_limit_requires_post_cleanup_target_observation() {
 
 #[cfg(feature = "async")]
 mod async_write_limit_target_observation {
-    use qubit_atomic::Atomic;
     use std::future::Future;
     use std::future::poll_fn;
     use std::sync::Arc;
@@ -456,6 +454,7 @@ mod async_write_limit_target_observation {
     use std::task::Poll;
     use std::task::Waker;
 
+    use qubit_atomic::Atomic;
     use qubit_fs::AsyncFileSystem;
     use qubit_fs::path::Path;
     use qubit_fs::write::WriteDisposition;

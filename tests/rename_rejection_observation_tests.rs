@@ -9,10 +9,9 @@
 
 mod common;
 
-
-use qubit_atomic::Atomic;
 pub use ::qubit_fs_testkit;
 use common::MemoryFixture;
+use qubit_atomic::Atomic;
 use qubit_fs::metadata::FileSystemCapability;
 use qubit_fs::path::Path;
 use qubit_fs_testkit::ContractCheckId;
@@ -274,7 +273,6 @@ fn test_rename_rejection_checker_detects_target_appearance_in_independent_snapsh
 #[cfg(feature = "async")]
 mod asynchronous {
     use qubit_atomic::Atomic;
-
     use qubit_fs::metadata::FileSystemCapability;
     use qubit_fs::path::Path;
     use qubit_fs_testkit::AsyncFileSystemContractSuite;

@@ -5,8 +5,8 @@
 //
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
-use qubit_fs::Path;
 use qubit_atomic::Atomic;
+use qubit_fs::Path;
 use qubit_fs::error::FsErrorKind;
 use qubit_fs_s3_contract::S3ContractConfig;
 use qubit_fs_s3_contract::map;
@@ -304,10 +304,7 @@ async fn test_real_suite_run_timeout_retains_evidence_and_cleanup_succeeds() {
         &qubit_fs_testkit::ContractCheckOutcome::Passed
     );
     assert!(
-        fixture
-            .probe_acknowledgement_polls
-            .load_seq_cst()
-            > 0,
+        fixture.probe_acknowledgement_polls.load_seq_cst() > 0,
         "the actual cancellation probe must be polled before the deadline"
     );
 
@@ -418,10 +415,7 @@ async fn test_real_suite_run_and_cleanup_timeouts_retain_incomplete_cleanup() {
         &qubit_fs_testkit::ContractCheckOutcome::Passed
     );
     assert!(
-        fixture
-            .probe_acknowledgement_polls
-            .load_seq_cst()
-            > 0,
+        fixture.probe_acknowledgement_polls.load_seq_cst() > 0,
         "the actual cancellation probe must be polled before the deadline"
     );
 

@@ -852,10 +852,7 @@ async fn test_http_scenario_panic_preserves_cause_and_reaps_server() {
                 .downcast_ref::<&'static str>()
                 .is_some_and(|message| message.contains("scenario cause marker"))
     );
-    assert!(
-        stopped.load_seq_cst(),
-        "server must be reaped before panic resumes"
-    );
+    assert!(stopped.load_seq_cst(), "server must be reaped before panic resumes");
 }
 
 #[tokio::test]
