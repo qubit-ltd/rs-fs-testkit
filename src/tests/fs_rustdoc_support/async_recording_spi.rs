@@ -12,11 +12,10 @@ use std::io::Result as IoResult;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
 
+use qubit_atomic::Atomic;
 use qubit_fs::AsyncFileSystem;
 use qubit_fs::FsError;
 use qubit_fs::FsResult;
@@ -134,7 +133,7 @@ pub(crate) struct AsyncRecordingConfig {
     pub(crate) writer_durable: bool,
     pub(crate) writer_commit_failure: Option<WriteFailureState>,
     pub(crate) writer_abort_failure: Option<FsErrorKind>,
-    pub(crate) writer_abort_release: Option<Arc<AtomicBool>>,
+    pub(crate) writer_abort_release: Option<Arc<Atomic<bool>>>,
     pub(crate) writer_open_error: Option<FsErrorKind>,
     pub(crate) writer_open_effect: Option<FsEffectState>,
     /// Maximum bytes acknowledged by one successful provider write.
@@ -721,7 +720,7 @@ impl AsyncFileWriteSession for RecordingWriter {
             if config.pending_stage == Some(AsyncCopyStage::WriterAbort) {
                 if let Some(release) = &config.writer_abort_release {
                     std::future::poll_fn(|context| {
-                        if release.load(Ordering::Relaxed) {
+                        if release.load_relaxed() {
                             Poll::Ready(())
                         } else {
                             context.waker().wake_by_ref();

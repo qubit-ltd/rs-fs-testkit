@@ -14,9 +14,8 @@ use std::io::Cursor;
 use std::io::Result as IoResult;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 
+use qubit_atomic::Atomic;
 use qubit_fs as qfs;
 use qubit_fs::FileSystem;
 use qubit_fs::copy::CopyConflictPolicy;
@@ -234,8 +233,8 @@ fn publish_temp_entry(
 pub struct MemoryFixture {
     file_system: FileSystem,
     state: Arc<Mutex<State>>,
-    path_calls: Arc<AtomicUsize>,
-    teardown_calls: AtomicUsize,
+    path_calls: Arc<Atomic<usize>>,
+    teardown_calls: Atomic<usize>,
     path_error_call: Option<usize>,
 }
 
@@ -980,7 +979,7 @@ impl MemoryFixture {
             reader_calls: 0,
             read_error_call: None,
         }));
-        let path_calls = Arc::new(AtomicUsize::new(0));
+        let path_calls = Arc::new(Atomic::<usize>::new(0));
         let file_system = FileSystem::from_spi(MemorySpi {
             state: Arc::clone(&state),
             provider_id,
@@ -990,7 +989,7 @@ impl MemoryFixture {
             file_system,
             state,
             path_calls,
-            teardown_calls: AtomicUsize::new(0),
+            teardown_calls: Atomic::<usize>::new(0),
             path_error_call: None,
         }
     }
@@ -1028,7 +1027,7 @@ impl MemoryFixture {
     #[must_use]
     #[inline]
     pub fn teardown_call_count(&self) -> usize {
-        self.teardown_calls.load(Ordering::Relaxed)
+        self.teardown_calls.load_relaxed()
     }
 
     /// Returns how many calls reached the provider's rename SPI primitive.
@@ -1042,7 +1041,7 @@ impl MemoryFixture {
     #[must_use]
     #[inline]
     pub fn path_call_count(&self) -> usize {
-        self.path_calls.load(Ordering::Relaxed)
+        self.path_calls.load_relaxed()
     }
 
     /// Returns how many file-seed calls the fixture has received.
@@ -1161,7 +1160,7 @@ impl FileSystemFixture for MemoryFixture {
     }
 
     fn path(&self, relative: &str) -> FixtureResult<Path> {
-        let call = self.path_calls.fetch_add(1, Ordering::Relaxed) + 1;
+        let call = self.path_calls.relaxed().fetch_inc() + 1;
         if self.path_error_call == Some(call) {
             return Err(FixtureError::new("injected fixture path failure"));
         }
@@ -1520,7 +1519,7 @@ impl FileSystemFixture for MemoryFixture {
     }
 
     fn teardown(&self) -> FixtureResult<()> {
-        self.teardown_calls.fetch_add(1, Ordering::Relaxed);
+        self.teardown_calls.relaxed().fetch_inc();
         let mut state = self.state.lock().expect("memory state lock must succeed");
         // These self-test faults also inject an out-of-band teardown failure
         // so retry tests retain real resources. Never claim successful
