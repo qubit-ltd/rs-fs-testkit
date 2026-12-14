@@ -7,9 +7,8 @@
 // =============================================================================
 #![cfg(feature = "async")]
 
+use qubit_atomic::Atomic;
 use std::future::Future;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
 use std::task::Waker;
@@ -142,11 +141,11 @@ mod common;
 /// Public-API fixture with explicit upper bounds for supported seed calls.
 struct SeedBoundAsyncFixture<'a> {
     file_system: &'a AsyncFileSystem,
-    directory_calls: AtomicUsize,
+    directory_calls: Atomic<usize>,
     supported_directory_calls: usize,
-    file_calls: AtomicUsize,
+    file_calls: Atomic<usize>,
     supported_file_calls: usize,
-    teardown_calls: AtomicUsize,
+    teardown_calls: Atomic<usize>,
 }
 
 impl SeedBoundAsyncFixture<'_> {
@@ -157,7 +156,7 @@ impl SeedBoundAsyncFixture<'_> {
 
 impl AsyncFileSystemFixture for SeedBoundAsyncFixture<'_> {
     fn teardown(&self) -> testkit::FixtureFuture<'_, ()> {
-        self.teardown_calls.fetch_add(1, Ordering::SeqCst);
+        self.teardown_calls.seq_cst().fetch_inc();
         Box::pin(async { Ok(()) })
     }
 
@@ -170,7 +169,7 @@ impl AsyncFileSystemFixture for SeedBoundAsyncFixture<'_> {
     }
 
     fn seed_empty_directory<'a>(&'a self, relative: &'a str) -> testkit::FixtureFuture<'a, FixtureSupport<Path>> {
-        let call = self.directory_calls.fetch_add(1, Ordering::SeqCst) + 1;
+        let call = self.directory_calls.seq_cst().fetch_inc() + 1;
         let result = if call <= self.supported_directory_calls {
             Self::path_for(relative).map(FixtureSupport::Supported)
         } else {
@@ -184,7 +183,7 @@ impl AsyncFileSystemFixture for SeedBoundAsyncFixture<'_> {
         relative: &'a str,
         _bytes: &'a [u8],
     ) -> testkit::FixtureFuture<'a, FixtureSupport<Path>> {
-        let call = self.file_calls.fetch_add(1, Ordering::SeqCst) + 1;
+        let call = self.file_calls.seq_cst().fetch_inc() + 1;
         let result = if call <= self.supported_file_calls {
             Self::path_for(relative).map(FixtureSupport::Supported)
         } else {
@@ -201,11 +200,11 @@ fn seed_bound_fixture<'a>(
 ) -> SeedBoundAsyncFixture<'a> {
     SeedBoundAsyncFixture {
         file_system: memory.file_system(),
-        directory_calls: AtomicUsize::new(0),
+        directory_calls: Atomic::<usize>::new(0),
         supported_directory_calls,
-        file_calls: AtomicUsize::new(0),
+        file_calls: Atomic::<usize>::new(0),
         supported_file_calls,
-        teardown_calls: AtomicUsize::new(0),
+        teardown_calls: Atomic::<usize>::new(0),
     }
 }
 
@@ -364,7 +363,7 @@ fn test_supported_copy_preparation_uses_fixture_path_and_cleanup_hooks() {
         .expect("prepare supported tree copy");
     assert!(matches!(prepared, FixturePreparation::Ready(_)));
     poll_fixture_future(fixture.teardown()).expect("tear down fixture");
-    assert_eq!(fixture.teardown_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(fixture.teardown_calls.load_seq_cst(), 1);
 }
 
 /// Optional asynchronous fixture hooks report unavailable until a provider opts

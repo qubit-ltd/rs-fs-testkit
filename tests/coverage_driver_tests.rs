@@ -7,12 +7,10 @@
 // =============================================================================
 // Exercises contract-suite behavior through the public test-kit API.
 
+#[cfg(feature = "async")]
+use qubit_atomic::Atomic;
 use std::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
-#[cfg(feature = "async")]
-use std::sync::atomic::AtomicUsize;
-#[cfg(feature = "async")]
-use std::sync::atomic::Ordering;
 
 pub use ::qubit_fs_testkit;
 use qubit_fs::FileSystem;
@@ -253,7 +251,7 @@ impl AsyncFileSystemFixture for AsyncReadUnsupportedFixture {
 #[cfg(feature = "async")]
 struct AsyncDeleteTreeObservationGapFixture {
     inner: AsyncMemoryFixture,
-    observations: AtomicUsize,
+    observations: Atomic<usize>,
     unsupported_after: usize,
     directories_supported: bool,
 }
@@ -288,7 +286,7 @@ impl AsyncFileSystemFixture for AsyncDeleteTreeObservationGapFixture {
     }
 
     fn exists_out_of_band<'a>(&'a self, path: &'a Path) -> FixtureFuture<'a, qubit_fs_testkit::FixtureSupport<bool>> {
-        if self.observations.fetch_add(1, Ordering::Relaxed) < self.unsupported_after {
+        if self.observations.relaxed().fetch_inc() < self.unsupported_after {
             self.inner.exists_out_of_band(path)
         } else {
             Box::pin(async { Ok(qubit_fs_testkit::FixtureSupport::Unsupported) })
@@ -1572,7 +1570,7 @@ fn test_async_recursive_delete_reports_missing_final_observation() {
     for (unsupported_after, directories_supported) in [(4, true), (0, true), (4, false)] {
         let fixture = AsyncDeleteTreeObservationGapFixture {
             inner: AsyncMemoryFixture::with_all_capabilities(),
-            observations: AtomicUsize::new(0),
+            observations: Atomic::<usize>::new(0),
             unsupported_after,
             directories_supported,
         };

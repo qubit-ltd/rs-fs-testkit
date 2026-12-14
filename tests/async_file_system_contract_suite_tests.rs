@@ -7,9 +7,8 @@
 // =============================================================================
 #![cfg(feature = "async")]
 
+use qubit_atomic::Atomic;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 
 pub use ::qubit_fs_testkit;
 
@@ -35,7 +34,7 @@ struct TeardownFixture {
     inner: AsyncMemoryFixture,
     panic: bool,
     panic_before_future: bool,
-    calls: Arc<AtomicUsize>,
+    calls: Arc<Atomic<usize>>,
 }
 
 impl AsyncFileSystemFixture for TeardownFixture {
@@ -48,7 +47,7 @@ impl AsyncFileSystemFixture for TeardownFixture {
     }
 
     fn teardown(&self) -> FixtureFuture<'_, ()> {
-        if self.panic_before_future && self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+        if self.panic_before_future && self.calls.seq_cst().fetch_inc() == 0 {
             panic!("injected async fixture teardown construction panic");
         }
         if self.panic_before_future {
@@ -70,7 +69,7 @@ fn test_async_finish_capture_retains_teardown_error_and_panic() {
             inner: AsyncMemoryFixture::new(),
             panic,
             panic_before_future,
-            calls: Arc::new(AtomicUsize::new(0)),
+            calls: Arc::new(Atomic::<usize>::new(0)),
         };
         run_controlled(async {
             let mut suite = AsyncFileSystemContractSuite::new(&fixture);
@@ -96,7 +95,7 @@ fn test_async_explicit_finish_retains_construction_panic_and_can_retry() {
         inner: AsyncMemoryFixture::new(),
         panic: false,
         panic_before_future: true,
-        calls: Arc::new(AtomicUsize::new(0)),
+        calls: Arc::new(Atomic::<usize>::new(0)),
     };
     let mut suite = AsyncFileSystemContractSuite::new(&fixture);
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_controlled(suite.finish())));

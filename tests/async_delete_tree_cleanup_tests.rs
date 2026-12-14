@@ -9,11 +9,10 @@
 
 mod common;
 
+use qubit_atomic::Atomic;
 use std::future::Future;
 use std::panic::AssertUnwindSafe;
 use std::pin::Pin;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
 use std::task::Waker;
@@ -43,8 +42,8 @@ enum SeedBehavior {
 struct DeleteTreeFixture {
     inner: AsyncMemoryFixture,
     behavior: SeedBehavior,
-    directory_calls: AtomicUsize,
-    file_calls: AtomicUsize,
+    directory_calls: Atomic<usize>,
+    file_calls: Atomic<usize>,
 }
 
 impl DeleteTreeFixture {
@@ -52,8 +51,8 @@ impl DeleteTreeFixture {
         Self {
             inner: AsyncMemoryFixture::with_fault(AsyncMemoryFault::CleanupDeleteError),
             behavior,
-            directory_calls: AtomicUsize::new(0),
-            file_calls: AtomicUsize::new(0),
+            directory_calls: Atomic::<usize>::new(0),
+            file_calls: Atomic::<usize>::new(0),
         }
     }
 }
@@ -69,7 +68,7 @@ impl AsyncFileSystemFixture for DeleteTreeFixture {
 
     fn seed_empty_directory<'a>(&'a self, relative: &'a str) -> FixtureFuture<'a, FixtureSupport<Path>> {
         Box::pin(async move {
-            let call = self.directory_calls.fetch_add(1, Ordering::Relaxed) + 1;
+            let call = self.directory_calls.relaxed().fetch_inc() + 1;
             if matches!(self.behavior, SeedBehavior::FailDirectory(failed) if failed == call) {
                 return Err(FixtureError::new("injected second directory seed failure"));
             }
@@ -79,7 +78,7 @@ impl AsyncFileSystemFixture for DeleteTreeFixture {
 
     fn seed_file<'a>(&'a self, relative: &'a str, bytes: &'a [u8]) -> FixtureFuture<'a, FixtureSupport<Path>> {
         Box::pin(async move {
-            let call = self.file_calls.fetch_add(1, Ordering::Relaxed) + 1;
+            let call = self.file_calls.relaxed().fetch_inc() + 1;
             if matches!(self.behavior, SeedBehavior::FailFile(failed) if failed == call) {
                 return Err(FixtureError::new("injected first file seed failure"));
             }

@@ -6,6 +6,7 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
+use qubit_atomic::Atomic;
 pub use ::qubit_fs_testkit;
 
 mod common;
@@ -447,12 +448,10 @@ fn test_async_write_limit_requires_post_cleanup_target_observation() {
 
 #[cfg(feature = "async")]
 mod async_write_limit_target_observation {
+    use qubit_atomic::Atomic;
     use std::future::Future;
     use std::future::poll_fn;
     use std::sync::Arc;
-    use std::sync::atomic::AtomicBool;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
     use std::task::Context;
     use std::task::Poll;
     use std::task::Waker;
@@ -480,10 +479,10 @@ mod async_write_limit_target_observation {
     struct AsyncProbeFixture {
         inner: AsyncMemoryFixture,
         mode: ProbeMode,
-        exists_calls: AtomicUsize,
-        read_calls: AtomicUsize,
+        exists_calls: Atomic<usize>,
+        read_calls: Atomic<usize>,
         pause_exists_call: Option<usize>,
-        pause_exists_gate: Option<Arc<AtomicBool>>,
+        pause_exists_gate: Option<Arc<Atomic<bool>>>,
     }
 
     struct AsyncAcceptedTargetFixture {
@@ -602,14 +601,14 @@ mod async_write_limit_target_observation {
             Self {
                 inner: AsyncMemoryFixture::with_fault_and_limits(crate::common::AsyncMemoryFault::None, limits()),
                 mode,
-                exists_calls: AtomicUsize::new(0),
-                read_calls: AtomicUsize::new(0),
+                exists_calls: Atomic::<usize>::new(0),
+                read_calls: Atomic::<usize>::new(0),
                 pause_exists_call: None,
                 pause_exists_gate: None,
             }
         }
 
-        fn pause_exists_observation(mut self, call: usize, gate: Arc<AtomicBool>) -> Self {
+        fn pause_exists_observation(mut self, call: usize, gate: Arc<Atomic<bool>>) -> Self {
             self.pause_exists_call = Some(call);
             self.pause_exists_gate = Some(gate);
             self
@@ -670,13 +669,13 @@ mod async_write_limit_target_observation {
 
         fn exists_out_of_band<'a>(&'a self, path: &'a Path) -> FixtureFuture<'a, FixtureSupport<bool>> {
             Box::pin(async move {
-                let call = self.exists_calls.fetch_add(1, Ordering::Relaxed) + 1;
+                let call = self.exists_calls.relaxed().fetch_inc() + 1;
                 if self.pause_exists_call == Some(call)
                     && let Some(gate) = &self.pause_exists_gate
                 {
                     let gate = Arc::clone(gate);
                     poll_fn(move |_| {
-                        if gate.load(Ordering::Relaxed) {
+                        if gate.load_relaxed() {
                             Poll::Pending
                         } else {
                             Poll::Ready(())
@@ -701,7 +700,7 @@ mod async_write_limit_target_observation {
 
         fn read_file<'a>(&'a self, path: &'a Path) -> FixtureFuture<'a, FixtureSupport<Vec<u8>>> {
             Box::pin(async move {
-                let call = self.read_calls.fetch_add(1, Ordering::Relaxed) + 1;
+                let call = self.read_calls.relaxed().fetch_inc() + 1;
                 if matches!(self.mode, ProbeMode::ExistingReadFailsBefore) && call == 2
                     || matches!(self.mode, ProbeMode::ExistingReadFailsAfter) && call == 3
                 {
@@ -816,7 +815,7 @@ mod async_write_limit_target_observation {
 
     #[test]
     fn test_cancellation_during_baseline_observation_keeps_cleanup_ledger() {
-        let gate = Arc::new(AtomicBool::new(true));
+        let gate = Arc::new(Atomic::<bool>::new(true));
         let fixture = AsyncProbeFixture::new(ProbeMode::ExistingReplace).pause_exists_observation(1, Arc::clone(&gate));
         let mut suite = AsyncFileSystemContractSuite::new(&fixture);
         let mut check = Box::pin(suite.run_check(ContractCheckId::WriteLimit));
@@ -826,7 +825,7 @@ mod async_write_limit_target_observation {
         ));
         drop(check);
 
-        gate.store(false, Ordering::Relaxed);
+        gate.store_relaxed(false);
         run_controlled(async {
             suite.finish().await;
             assert!(
@@ -838,7 +837,7 @@ mod async_write_limit_target_observation {
 
     #[test]
     fn test_cancellation_during_post_cleanup_observation_keeps_cleanup_ledger() {
-        let gate = Arc::new(AtomicBool::new(true));
+        let gate = Arc::new(Atomic::<bool>::new(true));
         let fixture = AsyncProbeFixture::new(ProbeMode::ExistingReplace).pause_exists_observation(2, Arc::clone(&gate));
         let mut suite = AsyncFileSystemContractSuite::new(&fixture);
         let mut check = Box::pin(suite.run_check(ContractCheckId::WriteLimit));
@@ -848,7 +847,7 @@ mod async_write_limit_target_observation {
         ));
         drop(check);
 
-        gate.store(false, Ordering::Relaxed);
+        gate.store_relaxed(false);
         run_controlled(async {
             suite.finish().await;
             assert!(

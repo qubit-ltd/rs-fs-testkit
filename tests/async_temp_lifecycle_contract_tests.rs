@@ -8,9 +8,8 @@
 
 #![cfg(feature = "async")]
 
+use qubit_atomic::Atomic;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 
 pub use ::qubit_fs_testkit;
 mod common;
@@ -48,7 +47,7 @@ struct AsyncTempExistenceMismatchFixture {
     unsupported_target: bool,
     existing_target: bool,
     observed_targets: Mutex<Vec<String>>,
-    exists_calls: AtomicUsize,
+    exists_calls: Atomic<usize>,
 }
 
 impl AsyncTempExistenceMismatchFixture {
@@ -60,7 +59,7 @@ impl AsyncTempExistenceMismatchFixture {
             unsupported_target: false,
             existing_target: false,
             observed_targets: Mutex::new(Vec::new()),
-            exists_calls: AtomicUsize::new(0),
+            exists_calls: Atomic::<usize>::new(0),
         }
     }
 
@@ -72,7 +71,7 @@ impl AsyncTempExistenceMismatchFixture {
             unsupported_target: false,
             existing_target: false,
             observed_targets: Mutex::new(Vec::new()),
-            exists_calls: AtomicUsize::new(0),
+            exists_calls: Atomic::<usize>::new(0),
         }
     }
 
@@ -84,7 +83,7 @@ impl AsyncTempExistenceMismatchFixture {
             unsupported_target: true,
             existing_target: false,
             observed_targets: Mutex::new(Vec::new()),
-            exists_calls: AtomicUsize::new(0),
+            exists_calls: Atomic::<usize>::new(0),
         }
     }
 
@@ -96,7 +95,7 @@ impl AsyncTempExistenceMismatchFixture {
             unsupported_target: false,
             existing_target: true,
             observed_targets: Mutex::new(Vec::new()),
-            exists_calls: AtomicUsize::new(0),
+            exists_calls: Atomic::<usize>::new(0),
         }
     }
 }
@@ -127,7 +126,7 @@ impl AsyncFileSystemFixture for AsyncTempExistenceMismatchFixture {
         if self.existing_target && path.as_str().contains("persisted") {
             return Box::pin(async { Ok(FixtureSupport::Supported(true)) });
         }
-        let call = self.exists_calls.fetch_add(1, Ordering::Relaxed) + 1;
+        let call = self.exists_calls.relaxed().fetch_inc() + 1;
         if self.error_at == Some(call) {
             return Box::pin(async { Err(FixtureError::new("injected existence observation failure")) });
         }
@@ -782,7 +781,7 @@ struct AsyncAtomicRejectPreexistingTargetFixture {
     inner: AsyncMemoryFixture,
     target_suffix: &'static str,
     target_path: Path,
-    target_existed_at_teardown: std::sync::atomic::AtomicBool,
+    target_existed_at_teardown: Atomic<bool>,
 }
 
 impl AsyncAtomicRejectPreexistingTargetFixture {
@@ -812,7 +811,7 @@ impl AsyncAtomicRejectPreexistingTargetFixture {
             inner,
             target_suffix,
             target_path,
-            target_existed_at_teardown: std::sync::atomic::AtomicBool::new(false),
+            target_existed_at_teardown: Atomic::<bool>::new(false),
         }
     }
 }
@@ -853,7 +852,7 @@ impl AsyncFileSystemFixture for AsyncAtomicRejectPreexistingTargetFixture {
         Box::pin(async move {
             match inner.exists_out_of_band(target_path).await? {
                 FixtureSupport::Supported(exists) => {
-                    target_existed_at_teardown.store(exists, Ordering::Relaxed);
+                    target_existed_at_teardown.store_relaxed(exists);
                 }
                 FixtureSupport::Unsupported => {
                     return Err(FixtureError::new("target existence became unsupported"));
@@ -881,7 +880,7 @@ fn test_async_atomic_rejection_does_not_claim_preexisting_targets() {
             );
             assert!(run.cleanup().completed(), "{target_suffix}");
             assert!(
-                fixture.target_existed_at_teardown.load(Ordering::Relaxed),
+                fixture.target_existed_at_teardown.load_relaxed(),
                 "{target_suffix}"
             );
         }

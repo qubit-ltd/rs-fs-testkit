@@ -7,12 +7,11 @@
 // =============================================================================
 //! A capability claim cannot be satisfied by skipping its positive scenario.
 
+use qubit_atomic::Atomic;
 pub use ::qubit_fs_testkit;
 
 mod common;
 
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 
 use qubit_fs as qfs;
 use qubit_fs::FileSystem;
@@ -691,7 +690,7 @@ fn test_async_write_limit_verifies_published_bytes() {
 
 struct UnavailableWriteFixture {
     inner: MemoryFixture,
-    calls: AtomicUsize,
+    calls: Atomic<usize>,
 }
 
 impl FileSystemFixture for UnavailableWriteFixture {
@@ -710,7 +709,7 @@ impl FileSystemFixture for UnavailableWriteFixture {
         _: &str,
         _: &[u8],
     ) -> FixtureResult<FixturePreparation<WriteFixtureCase>> {
-        self.calls.fetch_add(1, Ordering::Relaxed);
+        self.calls.relaxed().fetch_inc();
         Ok(FixturePreparation::NotApplicable {
             reason: "fixture opted out".to_owned(),
         })
@@ -738,12 +737,12 @@ fn test_default_creation_uses_create_new() {
 fn test_guaranteed_write_cannot_skip_positive_evidence() {
     let fixture = UnavailableWriteFixture {
         inner: MemoryFixture::new(),
-        calls: AtomicUsize::new(0),
+        calls: Atomic::<usize>::new(0),
     };
     let mut suite = FileSystemContractSuite::new(&fixture);
     let run = suite.run_contract(FileSystemContract::Write);
     assert_eq!(
-        fixture.calls.load(Ordering::Relaxed),
+        fixture.calls.load_relaxed(),
         7,
         "each declared write scenario prepares independently"
     );
