@@ -31,26 +31,39 @@ class WorkflowIntegrityTests(unittest.TestCase):
                                 cwd=ROOT, env=environment, check=False)
         self.assertEqual(result.returncode, 37)
 
-    def test_local_core_pin_matches_t0_candidate_sha(self):
+    def test_local_core_pins_match_migration_candidates(self):
         pin = ROOT / ".infra/ci/pinned-fs-core.tsv"
         self.assertEqual(
             pin.read_text().splitlines(),
-            ["../rs-fs\thttps://github.com/qubit-ltd/rs-fs\t722ce8b6453705378105e997e2b11052f2a98bca"],
+            [
+                "../rs-fs\thttps://github.com/qubit-ltd/rs-fs\t722ce8b6453705378105e997e2b11052f2a98bca",
+                "../rs-atomic\thttps://github.com/qubit-ltd/rs-atomic\t2cc8150f019ba8827ece1d88327a8aa46af84f12",
+            ],
         )
         workflows = (WORKFLOW.read_text(), REUSABLE_WORKFLOW.read_text())
         self.assertNotIn("--checkout-branch", "".join(workflows))
         self.assertNotIn("dev-starfish", "".join(workflows))
 
-    def test_all_reusable_ci_jobs_guard_t0_lock_snapshots(self):
+    def test_all_reusable_ci_jobs_guard_atomic_migration_lock_snapshots(self):
         workflow = REUSABLE_WORKFLOW.read_text()
         self.assertIn("uses: ./.github/workflows/rs-infra-ci.yml", WORKFLOW.read_text())
-        self.assertEqual(workflow.count("name: Verify T0 Cargo lock snapshots before job"), 13)
-        self.assertEqual(workflow.count("name: Verify T0 Cargo lock snapshots after job"), 13)
+        self.assertEqual(workflow.count("name: Verify atomic migration lock snapshots before job"), 13)
+        self.assertEqual(workflow.count("name: Verify atomic migration lock snapshots after job"), 13)
         self.assertIn("if: always()\n        run: python3 -B scripts/check-cargo-lock-snapshot.py", workflow)
         self.assertEqual(
             WORKFLOW.read_text().count("run: python3 -B scripts/check-cargo-lock-snapshot.py"),
             4,
         )
+
+    def test_workflow_toolchains_match_migration_defaults(self):
+        workflows = WORKFLOW.read_text() + REUSABLE_WORKFLOW.read_text()
+        self.assertNotIn("1.94", workflows)
+        self.assertNotIn("nightly-2026-06-05", workflows)
+        self.assertIn("toolchain: 1.100.1", workflows)
+        self.assertIn("cargo +1.100.1", workflows)
+        self.assertIn("nightly-2026-12-12", workflows)
+        self.assertIn("rust1.100.1", workflows)
+        self.assertEqual(workflows.count("RUSTUP_TOOLCHAIN: 1.100.1"), 4)
 
 
 if __name__ == "__main__":

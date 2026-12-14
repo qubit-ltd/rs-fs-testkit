@@ -1,4 +1,4 @@
-"""Test the T0 lock snapshot guard."""
+"""Test the atomic migration baseline lock snapshot guard."""
 
 import hashlib
 from pathlib import Path
@@ -30,17 +30,17 @@ class LockSnapshotTests(unittest.TestCase):
 
     def test_root_lock_mutation_fails(self):
         (self.root / "Cargo.lock").write_bytes(b"changed root lock")
-        with self.assertRaisesRegex(ValueError, "T0 Cargo lockfile changed: Cargo.lock"):
+        with self.assertRaisesRegex(ValueError, "atomic migration baseline Cargo lockfile changed: Cargo.lock"):
             module.verify_lock_snapshot(self.root, self.expected)
 
     def test_s3_lock_mutation_fails(self):
         (self.root / "fixtures/s3-contract/Cargo.lock").write_bytes(b"changed S3 lock")
-        with self.assertRaisesRegex(ValueError, "T0 Cargo lockfile changed: fixtures/s3-contract/Cargo.lock"):
+        with self.assertRaisesRegex(ValueError, "atomic migration baseline Cargo lockfile changed: fixtures/s3-contract/Cargo.lock"):
             module.verify_lock_snapshot(self.root, self.expected)
 
     def test_missing_lock_fails(self):
         (self.root / "Cargo.lock").unlink()
-        with self.assertRaisesRegex(ValueError, "missing T0 Cargo lockfile: Cargo.lock"):
+        with self.assertRaisesRegex(ValueError, "missing atomic migration baseline Cargo lockfile: Cargo.lock"):
             module.verify_lock_snapshot(self.root, self.expected)
 
 

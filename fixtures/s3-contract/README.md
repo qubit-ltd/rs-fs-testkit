@@ -50,7 +50,7 @@ Reader stream failures retain the typed filesystem error and SDK source chain.
 Run these commands from the repository root:
 
 ```bash
-cargo +1.94.0 check --manifest-path fixtures/s3-contract/Cargo.toml --all-targets
+cargo +1.100.1 check --manifest-path fixtures/s3-contract/Cargo.toml --all-targets
 cargo test --locked --manifest-path fixtures/s3-contract/Cargo.toml --lib --test adapter_unit_tests --test s3_listing_tests --test s3_recovery_tests --test s3_inflight_put_tests --test s3_range_http_tests
 cargo test --locked --manifest-path fixtures/s3-contract/Cargo.toml
 ```

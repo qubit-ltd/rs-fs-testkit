@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tomllib
@@ -19,6 +20,9 @@ PACKAGES = {
 REGISTRY_SOURCE = "registry+https://github.com/rust-lang/crates.io-index"
 S3_FIXTURE = "rs-fs-testkit/fixtures/s3-contract"
 CORE_PIN_FILE = ".infra/ci/pinned-fs-core.tsv"
+PIN_PATHS = {"../rs-fs", "../rs-atomic"}
+ATOMIC_PACKAGE = "qubit-atomic"
+ATOMIC_VERSION = "0.19.0"
 MATRIX = [
     ("rs-fs", []), ("rs-fs", ["--features", "async"]),
     ("rs-fs-local", []), ("rs-fs-local", ["--features", "registry"]),
@@ -60,17 +64,27 @@ def git_sha(path: Path) -> str:
     ).stdout.strip()
 
 
-def pinned_core_sha(root: Path) -> str:
+def pinned_dependency_shas(root: Path) -> dict[str, str]:
+    pins = {}
     for line in (root / "rs-fs-testkit" / CORE_PIN_FILE).read_text(encoding="utf-8").splitlines():
         if not line or line.startswith("#"):
             continue
         fields = line.split("\t")
-        if len(fields) != 3 or fields[0] != "../rs-fs":
-            raise ValueError(f"invalid core pin in {CORE_PIN_FILE}: {line!r}")
-        if len(fields[2]) != 40 or any(char not in "0123456789abcdef" for char in fields[2]):
-            raise ValueError(f"core pin must be a full Git SHA in {CORE_PIN_FILE}")
-        return fields[2]
-    raise ValueError(f"missing rs-fs pin in {CORE_PIN_FILE}")
+        if len(fields) != 3 or fields[0] not in PIN_PATHS:
+            raise ValueError(f"invalid local dependency pin in {CORE_PIN_FILE}: {line!r}")
+        if fields[0] in pins:
+            raise ValueError(f"duplicate local dependency pin {fields[0]} in {CORE_PIN_FILE}")
+        if not fields[1] or re.fullmatch(r"[0-9a-f]{40}", fields[2]) is None:
+            raise ValueError(f"local dependency pin must have a URL and full Git SHA in {CORE_PIN_FILE}")
+        pins[fields[0]] = fields[2]
+    missing = PIN_PATHS - pins.keys()
+    if missing:
+        raise ValueError(f"missing local dependency pin(s) in {CORE_PIN_FILE}: {', '.join(sorted(missing))}")
+    return pins
+
+
+def pinned_core_sha(root: Path) -> str:
+    return pinned_dependency_shas(root)["../rs-fs"]
 
 
 def validate_core_graph(root: Path, directory: str, source_mode: str = "local") -> None:
@@ -95,19 +109,25 @@ def validate_core_graph(root: Path, directory: str, source_mode: str = "local") 
         for dependency, specification in manifest_data.get(section, {}).items():
             package_name = specification.get("package", dependency) if isinstance(specification, dict) else dependency
             declared.add(package_name)
-    expected_direct = {"qubit-fs", "qubit-fs-testkit"} & declared
+    expected_packages = {"qubit-fs", "qubit-fs-testkit"}
+    if source_mode == "local":
+        expected_packages.add(ATOMIC_PACKAGE)
+    expected_direct = expected_packages & declared
     resolve = metadata.get("resolve") or {}
     root_id = resolve.get("root")
     root_node = next((node for node in resolve.get("nodes", []) if node["id"] == root_id), None)
-    direct_ids = {dependency["pkg"] for dependency in root_node["deps"]} if root_node else set()
+    package_by_id = {package["id"]: package for package in packages}
+    direct_packages = ([package_by_id[dependency["pkg"]]
+                        for dependency in root_node["deps"]
+                        if dependency["pkg"] in package_by_id] if root_node else [])
     resolved = {
-        name: [package for package in packages
-               if package["name"] == name and package.get("id") in direct_ids]
+        name: [package for package in direct_packages if package["name"] == name]
         for name in expected_direct
     }
     expected_paths = {
         "qubit-fs": (root / "rs-fs/Cargo.toml").resolve(),
         "qubit-fs-testkit": (root / "rs-fs-testkit/Cargo.toml").resolve(),
+        ATOMIC_PACKAGE: (root / "rs-atomic/Cargo.toml").resolve(),
     }
     if source_mode == "registry" and "qubit-fs" in expected_direct:
         cores = resolved["qubit-fs"]
@@ -116,7 +136,7 @@ def validate_core_graph(root: Path, directory: str, source_mode: str = "local") 
         if len(cores) != 1 or cores[0]["source"] != REGISTRY_SOURCE or cores[0]["version"] != version:
             raise ValueError(f"{directory}: qubit-fs must resolve to crates.io {version} ({REGISTRY_SOURCE})")
         return
-    pinned_sha = pinned_core_sha(root) if source_mode == "local" and expected_direct else None
+    pinned_shas = pinned_dependency_shas(root) if source_mode == "local" and expected_direct else {}
     for name in expected_direct:
         candidates = resolved[name]
         if len(candidates) != 1:
@@ -125,11 +145,14 @@ def validate_core_graph(root: Path, directory: str, source_mode: str = "local") 
             raise ValueError(f"{directory}: expected exactly one direct {name}, got {len(candidates)}")
         package = candidates[0]
         expected = expected_paths[name]
-        expected_version = tomllib.loads(expected.read_text(encoding="utf-8"))["package"]["version"]
+        expected_version = (ATOMIC_VERSION if name == ATOMIC_PACKAGE else
+                            tomllib.loads(expected.read_text(encoding="utf-8"))["package"]["version"])
         valid = (package["source"] is None
                  and Path(package["manifest_path"]).resolve() == expected
                  and package["version"] == expected_version)
-        expected_sha = pinned_sha if name == "qubit-fs" else git_sha(expected.parent)
+        expected_sha = (pinned_shas["../rs-fs"] if name == "qubit-fs" else
+                        pinned_shas["../rs-atomic"] if name == ATOMIC_PACKAGE else
+                        git_sha(expected.parent))
         actual_sha = git_sha(Path(package["manifest_path"]).resolve().parent) if package["source"] is None else None
         valid = valid and actual_sha == expected_sha
         if not valid:
