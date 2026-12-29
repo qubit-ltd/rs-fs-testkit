@@ -15,7 +15,6 @@ use std::collections::HashMap;
 use std::future;
 #[cfg(feature = "async")]
 use std::future::Future;
-use std::io::Result as IoResult;
 #[cfg(feature = "async")]
 use std::pin::Pin;
 use std::sync::Arc;
@@ -30,6 +29,9 @@ use std::task::Wake;
 use std::task::Waker;
 
 use qubit_atomic::Atomic;
+use qubit_io::TransferError;
+use qubit_io::TransferProgress;
+use qubit_io::TransferResult;
 use qubit_fs as qfs;
 #[cfg(feature = "async")]
 use qubit_fs::AsyncFileSystem;
@@ -3048,7 +3050,7 @@ impl AsyncInput for AsyncMemoryReader {
         output: &mut [u8],
         index: usize,
         count: usize,
-    ) -> Poll<IoResult<usize>> {
+    ) -> Poll<TransferResult<usize>> {
         let this = self.get_mut();
         if count == 0 || this.offset == this.bytes.len() {
             Poll::Ready(Ok(0))
@@ -3090,12 +3092,12 @@ impl AsyncOutput for AsyncMemoryWriter {
         input: &[u8],
         index: usize,
         count: usize,
-    ) -> Poll<IoResult<usize>> {
+    ) -> Poll<TransferResult<usize>> {
         let this = self.get_mut();
         if this.fault == AsyncMemoryFault::CopyWriteFails {
-            return Poll::Ready(Err(std::io::Error::new(
-                std::io::ErrorKind::PermissionDenied,
-                "copy write failed",
+            return Poll::Ready(Err(TransferError::from_io(
+                std::io::Error::new(std::io::ErrorKind::PermissionDenied, "copy write failed"),
+                TransferProgress::Exact(0),
             )));
         }
         if this.fault == AsyncMemoryFault::WriteAbortPublishesPartial && !this.partial_published && count > 0 {
@@ -3138,7 +3140,7 @@ impl AsyncOutput for AsyncMemoryWriter {
         }
     }
 
-    fn poll_flush(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<IoResult<()>> {
+    fn poll_flush(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<TransferResult<()>> {
         self.write_gate
             .lock()
             .expect("write gate lock")

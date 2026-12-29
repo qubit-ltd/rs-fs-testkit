@@ -11,11 +11,11 @@
 
 use std::collections::HashMap;
 use std::io::Cursor;
-use std::io::Result as IoResult;
 use std::sync::Arc;
 use std::sync::Mutex;
 
 use qubit_atomic::Atomic;
+use qubit_io::TransferResult;
 use qubit_fs as qfs;
 use qubit_fs::FileSystem;
 use qubit_fs::copy::CopyConflictPolicy;
@@ -2457,7 +2457,7 @@ struct MemoryWriter {
 impl Output for MemoryWriter {
     type Item = u8;
 
-    unsafe fn write_unchecked(&mut self, input: &[u8], index: usize, count: usize) -> IoResult<usize> {
+    unsafe fn write_unchecked(&mut self, input: &[u8], index: usize, count: usize) -> TransferResult<usize> {
         let count = if matches!(
             self.state.lock().expect("memory state lock").fault,
             MemoryFault::WriteCommitState(_)
@@ -2470,7 +2470,7 @@ impl Output for MemoryWriter {
         Ok(count)
     }
 
-    fn flush(&mut self) -> IoResult<()> {
+    fn flush(&mut self) -> TransferResult<()> {
         Ok(())
     }
 }

@@ -8,7 +8,6 @@
 //! Controllable asynchronous SPI used only by facade-level behavior tests.
 
 use std::io::Error as IoError;
-use std::io::Result as IoResult;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -16,6 +15,9 @@ use std::task::Context;
 use std::task::Poll;
 
 use qubit_atomic::Atomic;
+use qubit_io::TransferError;
+use qubit_io::TransferProgress;
+use qubit_io::TransferResult;
 use qubit_fs::AsyncFileSystem;
 use qubit_fs::FsError;
 use qubit_fs::FsResult;
@@ -626,13 +628,16 @@ impl AsyncInput for RecordingInput {
         output: &mut [u8],
         index: usize,
         count: usize,
-    ) -> Poll<IoResult<usize>> {
+    ) -> Poll<TransferResult<usize>> {
         let this = self.get_mut();
         if this.config.pending_stage == Some(AsyncCopyStage::ReaderRead) {
             return Poll::Pending;
         }
         if this.config.failing_stage == Some(AsyncCopyStage::ReaderRead) {
-            return Poll::Ready(Err(IoError::other("injected read failure")));
+            return Poll::Ready(Err(TransferError::from_io(
+                IoError::other("injected read failure"),
+                TransferProgress::Exact(0),
+            )));
         }
         let bytes = b"bytes";
         let read = bytes[this.position..].len().min(count);
@@ -656,7 +661,7 @@ impl AsyncOutput for RecordingWriter {
         _: &[u8],
         _: usize,
         count: usize,
-    ) -> Poll<IoResult<usize>> {
+    ) -> Poll<TransferResult<usize>> {
         let this = self.get_mut();
         let config = &this.config;
         let pending = config.pending_stage == Some(AsyncCopyStage::WriterWrite);
@@ -666,7 +671,10 @@ impl AsyncOutput for RecordingWriter {
                 return Poll::Pending;
             }
             if failing {
-                return Poll::Ready(Err(IoError::other("injected write failure")));
+                return Poll::Ready(Err(TransferError::from_io(
+                    IoError::other("injected write failure"),
+                    TransferProgress::Exact(0),
+                )));
             }
         }
         let mut accepted = count.min(config.writer_chunk.unwrap_or(count));
@@ -677,12 +685,16 @@ impl AsyncOutput for RecordingWriter {
         Poll::Ready(Ok(accepted))
     }
 
-    fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<IoResult<()>> {
-        let config = self.get_mut().config.clone();
+    fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<TransferResult<()>> {
+        let this = self.get_mut();
+        let config = this.config.clone();
         if config.pending_stage == Some(AsyncCopyStage::WriterFlush) {
             Poll::Pending
         } else if config.failing_stage == Some(AsyncCopyStage::WriterFlush) {
-            Poll::Ready(Err(IoError::other("injected flush failure")))
+            Poll::Ready(Err(TransferError::flush(
+                IoError::other("injected flush failure"),
+                TransferProgress::Exact(this.confirmed),
+            )))
         } else {
             Poll::Ready(Ok(()))
         }

@@ -13,9 +13,10 @@ use qubit_fs::AsyncFileSystem;
 pub mod rustdoc_provider {
     use std::collections::BTreeMap;
     use std::io::Cursor;
-    use std::io::Result as IoResult;
     use std::sync::Arc;
     use std::sync::Mutex;
+
+    use qubit_io::TransferResult;
 
     use qubit_fs::FileSystem;
     use qubit_fs::Path;
@@ -169,11 +170,11 @@ pub mod rustdoc_provider {
     }
     impl Output for Writer {
         type Item = u8;
-        unsafe fn write_unchecked(&mut self, bytes: &[u8], index: usize, count: usize) -> IoResult<usize> {
+        unsafe fn write_unchecked(&mut self, bytes: &[u8], index: usize, count: usize) -> TransferResult<usize> {
             self.bytes.extend_from_slice(&bytes[index..index + count]);
             Ok(count)
         }
-        fn flush(&mut self) -> IoResult<()> {
+        fn flush(&mut self) -> TransferResult<()> {
             Ok(())
         }
     }

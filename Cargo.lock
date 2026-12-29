@@ -69,7 +69,7 @@ dependencies = [
  "fluent-uri",
  "qubit-atomic",
  "qubit-budget",
- "qubit-io 0.21.0",
+ "qubit-io",
  "qubit-operation",
  "qubit-redact",
 ]
@@ -80,16 +80,7 @@ version = "0.9.3"
 dependencies = [
  "qubit-atomic",
  "qubit-fs",
- "qubit-io 0.19.6",
-]
-
-[[package]]
-name = "qubit-io"
-version = "0.19.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3e782e5b568b1dfa6ee6e9b3f8617a86980b9438f0c449235e3840533d25f83c"
-dependencies = [
- "qubit-utils 0.3.5",
+ "qubit-io",
 ]
 
 [[package]]
@@ -98,7 +89,7 @@ version = "0.21.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "795645bd84464d4b7d1743429b18dac6a233c83e638dca080fa6df7c1dfcd735"
 dependencies = [
- "qubit-utils 0.4.0",
+ "qubit-utils",
 ]
 
 [[package]]
@@ -121,12 +112,6 @@ dependencies = [
  "qubit-atomic",
  "qubit-budget",
 ]
-
-[[package]]
-name = "qubit-utils"
-version = "0.3.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "51269ed5cb6c0a936c79de455c299479653cbb28d772cfad8231710d2623a8b6"
 
 [[package]]
 name = "qubit-utils"
