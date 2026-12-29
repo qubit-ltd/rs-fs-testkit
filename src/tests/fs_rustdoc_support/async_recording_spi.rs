@@ -15,9 +15,6 @@ use std::task::Context;
 use std::task::Poll;
 
 use qubit_atomic::Atomic;
-use qubit_io::TransferError;
-use qubit_io::TransferProgress;
-use qubit_io::TransferResult;
 use qubit_fs::AsyncFileSystem;
 use qubit_fs::FsError;
 use qubit_fs::FsResult;
@@ -88,6 +85,9 @@ use qubit_fs::write::WriteFailureState;
 use qubit_fs::write::WriteOptions;
 use qubit_io::AsyncInput;
 use qubit_io::AsyncOutput;
+use qubit_io::TransferError;
+use qubit_io::TransferProgress;
+use qubit_io::TransferResult;
 
 /// A fallback await point that can remain pending or return a deterministic
 /// failure.

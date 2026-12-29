@@ -29,9 +29,6 @@ use std::task::Wake;
 use std::task::Waker;
 
 use qubit_atomic::Atomic;
-use qubit_io::TransferError;
-use qubit_io::TransferProgress;
-use qubit_io::TransferResult;
 use qubit_fs as qfs;
 #[cfg(feature = "async")]
 use qubit_fs::AsyncFileSystem;
@@ -124,6 +121,9 @@ use qubit_fs::write::WritePrecondition;
 use qubit_io::AsyncInput;
 #[cfg(feature = "async")]
 use qubit_io::AsyncOutput;
+use qubit_io::TransferError;
+use qubit_io::TransferProgress;
+use qubit_io::TransferResult;
 
 use super::MemoryFixture;
 use super::UnavailableScenario;

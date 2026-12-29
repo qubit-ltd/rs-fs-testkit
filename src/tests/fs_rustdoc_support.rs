@@ -16,8 +16,6 @@ pub mod rustdoc_provider {
     use std::sync::Arc;
     use std::sync::Mutex;
 
-    use qubit_io::TransferResult;
-
     use qubit_fs::FileSystem;
     use qubit_fs::Path;
     use qubit_fs::error::FsError;
@@ -61,6 +59,7 @@ pub mod rustdoc_provider {
     use qubit_fs::write::WriteDisposition;
     use qubit_fs::write::WriteFailureState;
     use qubit_io::Output;
+    use qubit_io::TransferResult;
 
     type Files = Arc<Mutex<BTreeMap<String, Vec<u8>>>>;
 

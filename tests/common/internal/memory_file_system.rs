@@ -15,7 +15,6 @@ use std::sync::Arc;
 use std::sync::Mutex;
 
 use qubit_atomic::Atomic;
-use qubit_io::TransferResult;
 use qubit_fs as qfs;
 use qubit_fs::FileSystem;
 use qubit_fs::copy::CopyConflictPolicy;
@@ -95,6 +94,7 @@ use qubit_fs::write::WriteFailureState;
 use qubit_fs::write::WriteOptions;
 use qubit_fs::write::WritePrecondition;
 use qubit_io::Output;
+use qubit_io::TransferResult;
 
 use super::super::UnavailableScenario;
 
