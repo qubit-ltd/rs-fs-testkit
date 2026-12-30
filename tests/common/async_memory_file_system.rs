@@ -15,7 +15,6 @@ use std::collections::HashMap;
 use std::future;
 #[cfg(feature = "async")]
 use std::future::Future;
-use std::io::Result as IoResult;
 #[cfg(feature = "async")]
 use std::pin::Pin;
 use std::sync::Arc;
@@ -122,6 +121,9 @@ use qubit_fs::write::WritePrecondition;
 use qubit_io::AsyncInput;
 #[cfg(feature = "async")]
 use qubit_io::AsyncOutput;
+use qubit_io::TransferError;
+use qubit_io::TransferProgress;
+use qubit_io::TransferResult as IoResult;
 
 use super::MemoryFixture;
 use super::UnavailableScenario;
@@ -3093,9 +3095,9 @@ impl AsyncOutput for AsyncMemoryWriter {
     ) -> Poll<IoResult<usize>> {
         let this = self.get_mut();
         if this.fault == AsyncMemoryFault::CopyWriteFails {
-            return Poll::Ready(Err(std::io::Error::new(
-                std::io::ErrorKind::PermissionDenied,
-                "copy write failed",
+            return Poll::Ready(Err(TransferError::from_io(
+                std::io::Error::new(std::io::ErrorKind::PermissionDenied, "copy write failed"),
+                TransferProgress::Exact(0),
             )));
         }
         if this.fault == AsyncMemoryFault::WriteAbortPublishesPartial && !this.partial_published && count > 0 {
@@ -3143,7 +3145,7 @@ impl AsyncOutput for AsyncMemoryWriter {
             .lock()
             .expect("write gate lock")
             .poll(AsyncWriteCancellationStage::Flush, context)
-            .map(Ok)
+            .map(|()| Ok(()))
     }
 }
 

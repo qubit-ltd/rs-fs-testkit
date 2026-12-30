@@ -6,10 +6,10 @@ rust-version = "1.100.1"
 publish = false
 
 [dependencies]
-qubit-fs = { version = "^0.4", path = "../../../rs-fs", default-features = false, features = ["async"] }
+qubit-fs = { version = "^0.5", default-features = false, features = ["async"] }
 
-qubit-io = "^0.19"
-qubit-atomic = { version = "0.19.0", path = "../../../rs-atomic" }
+qubit-io = "^0.21"
+qubit-atomic = { version = "^0.19" }
 
 object_store = { version = "^0.14", features = ["aws"] }
 bytes = "^1.11"
@@ -17,7 +17,7 @@ futures-util = "^0.3"
 tokio = { version = "^1.54", features = ["rt-multi-thread", "macros", "sync", "time"] }
 
 [dev-dependencies]
-qubit-fs-testkit = { version = "^0.9", path = "../../", default-features = false, features = ["async"] }
+qubit-fs-testkit = { path = "../..", default-features = false, features = ["async"] }
 tokio = { version = "^1.54", features = ["test-util"] }
 
 [lints.rust]

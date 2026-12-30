@@ -11,7 +11,6 @@
 
 use std::collections::HashMap;
 use std::io::Cursor;
-use std::io::Result as IoResult;
 use std::sync::Arc;
 use std::sync::Mutex;
 
@@ -95,6 +94,7 @@ use qubit_fs::write::WriteFailureState;
 use qubit_fs::write::WriteOptions;
 use qubit_fs::write::WritePrecondition;
 use qubit_io::Output;
+use qubit_io::TransferResult as IoResult;
 
 use super::super::UnavailableScenario;
 

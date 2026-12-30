@@ -13,7 +13,6 @@ use qubit_fs::AsyncFileSystem;
 pub mod rustdoc_provider {
     use std::collections::BTreeMap;
     use std::io::Cursor;
-    use std::io::Result as IoResult;
     use std::sync::Arc;
     use std::sync::Mutex;
 
@@ -60,6 +59,7 @@ pub mod rustdoc_provider {
     use qubit_fs::write::WriteDisposition;
     use qubit_fs::write::WriteFailureState;
     use qubit_io::Output;
+    use qubit_io::TransferResult as IoResult;
 
     type Files = Arc<Mutex<BTreeMap<String, Vec<u8>>>>;
 
