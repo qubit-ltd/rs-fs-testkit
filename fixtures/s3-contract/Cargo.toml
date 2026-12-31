@@ -6,7 +6,7 @@ rust-version = "1.100.1"
 publish = false
 
 [dependencies]
-qubit-fs = { version = "^0.5", default-features = false, features = ["async"] }
+qubit-fs = { version = "^0.6", default-features = false, features = ["async"] }
 
 qubit-io = "^0.21"
 qubit-atomic = { version = "^0.19" }
