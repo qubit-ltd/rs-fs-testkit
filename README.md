@@ -9,7 +9,7 @@
 
 `qubit-fs-testkit` provides reusable, capability-driven contracts for
 `qubit-fs` 0.4 provider implementations. The current source checkout is version
-0.10; it is not yet published. As checked on 2026-11-23, crates.io lists
+0.11; it is not yet published. As checked on 2026-11-23, crates.io lists
 `qubit-fs` 0.3.3 and `qubit-fs-testkit` 0.9.2 as the latest available versions;
 published testkit 0.9.1 and 0.9.2 target `qubit-fs` 0.3. A compatible registry
 pair is not available yet.
@@ -29,12 +29,12 @@ crate. While using these unpublished sources, the provider and testkit must both
 resolve `qubit-fs` to the same `../rs-fs` checkout; a registry `qubit-fs` and a
 path `qubit-fs` are different Rust types even at the same version. The registry
 releases 0.9.1 and 0.9.2 depend on `qubit-fs` 0.3 and cannot be used with a 0.4
-provider. For the current 0.10 candidate, use the sibling source command above
+provider. For the current 0.11 candidate, use the sibling source command above
 and declare both `qubit-fs = { path = "../rs-fs" }` and
 `qubit-fs-testkit = { path = "../rs-fs-testkit" }` in the provider manifests;
 both crates must resolve the same facade checkout. After `qubit-fs` 0.4 and
-compatible testkit 0.10 are published, use `qubit-fs = "0.4"` and
-`qubit-fs-testkit = "^0.10"`. The synchronous suite needs no feature; add
+compatible testkit 0.11 are published, use `qubit-fs = "0.4"` and
+`qubit-fs-testkit = "^0.11"`. The synchronous suite needs no feature; add
 `--features async` when using the asynchronous suite.
 
 ## Quick Start
@@ -48,7 +48,7 @@ only as a development dependency:
 qubit-fs = { path = "../rs-fs" }
 
 [dev-dependencies]
-qubit-fs-testkit = { version = "^0.10", path = "../rs-fs-testkit" }
+qubit-fs-testkit = { version = "^0.11", path = "../rs-fs-testkit" }
 ```
 
 Implement `FileSystemFixture` around the provider's isolated facade. Its
@@ -95,7 +95,7 @@ dependency enables the feature explicitly:
 qubit-fs = { path = "../rs-fs" }
 
 [dev-dependencies]
-qubit-fs-testkit = { version = "^0.10", path = "../rs-fs-testkit", features = ["async"] }
+qubit-fs-testkit = { version = "^0.11", path = "../rs-fs-testkit", features = ["async"] }
 ```
 
 The suite follows advertised capabilities. It checks supported behavior and
@@ -164,7 +164,7 @@ the suite's current coverage.
 - [API documentation](https://docs.rs/qubit-fs-testkit)
 - [中文 README](README.zh_CN.md)
 
-The unpublished 0.10 source targets `qubit-fs` 0.4. Published 0.9.1 and
+The unpublished 0.11 source targets `qubit-fs` 0.4. Published 0.9.1 and
 0.9.2 target `qubit-fs` 0.3; version 0.7 targeted 0.2;
 historical list, cancellation, and recovery details are distinguished in the
 [user guide](doc/user_guide.md).
